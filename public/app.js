@@ -481,6 +481,9 @@ function openSettings() {
   el('schedulerEnabled').checked = Boolean(s.schedulerEnabled);
   el('watchEnabled').checked = s.realtimeWatch?.enabled !== false;
   el('browserEnabled').checked = Boolean(s.notifications.browserEnabled);
+  el('newsEnabled').checked = s.newsWatch?.enabled !== false;
+  el('newsInterval').value = s.newsWatch?.pollIntervalMinutes ?? 15;
+  el('newsTestResult').textContent = '';
   el('watchInterval').value = s.realtimeWatch?.watchIntervalMinutes ?? 20;
   el('delayThreshold').value = s.realtimeWatch?.delayAlertThresholdMinutes ?? 10;
 
@@ -690,6 +693,10 @@ async function saveSettings(event) {
     },
     stationCacheSeconds: Number(el('cacheSeconds').value || 90),
     schedulerEnabled: el('schedulerEnabled').checked,
+    newsWatch: {
+      enabled: el('newsEnabled').checked,
+      pollIntervalMinutes: Number(el('newsInterval').value || 15),
+    },
     realtimeWatch: {
       enabled: el('watchEnabled').checked,
       watchIntervalMinutes: Number(el('watchInterval').value || 20),
@@ -809,6 +816,22 @@ async function testTelegram() {
   }
 }
 
+async function testNews() {
+  const resultEl = el('newsTestResult');
+  resultEl.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/notify/news-test', { method: 'POST' });
+    const data = await res.json();
+    const count = data.totalCount ? ` (${data.sentCount}/${data.totalCount} chats)` : '';
+    resultEl.textContent = data.sent
+      ? `Sent${count}!`
+      : `Not sent: ${data.reason || 'Save Telegram settings first'}`;
+    if (data.sent) await fetchDashboard({ silent: true });
+  } catch (err) {
+    resultEl.textContent = `Error: ${err.message}`;
+  }
+}
+
 function wireEvents() {
   el('permBtn').addEventListener('click', ensureNotificationPermission);
   el('refreshBtn').addEventListener('click', () => fetchDashboard({ forceRefresh: true }));
@@ -854,6 +877,7 @@ function wireEvents() {
   el('resetTrainsBtn').addEventListener('click', resetTrains);
   el('testWaBtn').addEventListener('click', testWhatsApp);
   el('testTelegramBtn').addEventListener('click', testTelegram);
+  el('testNewsBtn').addEventListener('click', testNews);
   el('settingsForm').addEventListener('submit', saveSettings);
 }
 

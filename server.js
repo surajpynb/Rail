@@ -7,6 +7,7 @@ import { DEMO_SCENARIOS, resolveEvaluationTime, StationBoardClient } from './src
 import { detectScheduleChange, recommendTrain } from './src/recommender.js';
 import { NotificationDispatcher } from './src/notifiers.js';
 import { DailyScheduler } from './src/scheduler.js';
+import { RouteNewsWatcher, buildNewsTestAlert } from './src/news.js';
 import { cloneDefaultTrains } from './src/trains.js';
 
 const MIME_TYPES = {
@@ -103,6 +104,7 @@ export function createRailApp({
   const boardClient = new StationBoardClient({ store, fetchImpl });
   const dispatcher = new NotificationDispatcher({ store, fetchImpl });
   const scheduler = new DailyScheduler({ store, boardClient, dispatcher, logger });
+  const newsWatcher = new RouteNewsWatcher({ store, dispatcher, fetchImpl, logger });
 
   async function evaluateLeg(legId, { scenarioId = null, forceRefresh = false } = {}) {
     const settings = store.getSettings();
@@ -182,6 +184,7 @@ export function createRailApp({
         sendJson(res, 200, {
           legs: { morning, afternoon },
           schedule: scheduler.getScheduleSummary(),
+          news: newsWatcher.getStatus(),
           apiUsage: state.apiUsage,
           settings: store.getPublicSettings(),
           history: (state.history || []).slice(0, 25),
@@ -287,6 +290,25 @@ export function createRailApp({
         return;
       }
 
+      if (pathname === '/api/notify/news-test' && req.method === 'POST') {
+        const alert = buildNewsTestAlert();
+        const entry = await dispatcher.dispatchRouteNews(alert, { trigger: 'news_test' });
+        const tg = entry.delivery.telegram;
+        const tgConfigured = tg?.mode === 'telegram';
+        const otherSent = Boolean(entry.delivery.browser?.sent || entry.delivery.whatsapp?.sent);
+        const sent = tgConfigured ? Boolean(tg.sent) : otherSent;
+        sendJson(res, sent ? 200 : 400, {
+          sent,
+          ok: sent,
+          sentCount: tgConfigured ? tg.sentCount : undefined,
+          totalCount: tgConfigured ? tg.totalCount : undefined,
+          reason: sent ? null : tg?.reason || 'No alert channel enabled',
+          delivery: entry.delivery,
+          entry,
+        });
+        return;
+      }
+
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { error: 'API route not found' });
         return;
@@ -301,9 +323,10 @@ export function createRailApp({
 
   if (startScheduler) {
     scheduler.start();
+    newsWatcher.start();
   }
 
-  return { server, store, boardClient, dispatcher, scheduler };
+  return { server, store, boardClient, dispatcher, scheduler, newsWatcher };
 }
 
 const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -311,7 +334,7 @@ if (isMainModule) {
   loadDotEnv();
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '0.0.0.0';
-  const { server, scheduler } = createRailApp();
+  const { server, scheduler, newsWatcher } = createRailApp();
 
   server.listen(port, host, () => {
     console.log(`DHN ↔ GMO Rail Notifier running at http://127.0.0.1:${port}`);
@@ -320,6 +343,7 @@ if (isMainModule) {
 
   const shutdown = () => {
     scheduler.stop();
+    newsWatcher.stop();
     server.close(() => process.exit(0));
   };
   process.on('SIGINT', shutdown);

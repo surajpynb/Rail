@@ -41,5 +41,13 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
+      - key: NEWS_WATCH_ENABLED
+        value: "true"
+      - key: NEWS_POLL_MINUTES
+        value: "15"
+      - key: NEWS_MAX_AGE_HOURS
+        value: "24"
+      - key: NEWS_MAX_ALERTS_PER_POLL
+        value: "3"
       - key: CRON_SECRET
         sync: false

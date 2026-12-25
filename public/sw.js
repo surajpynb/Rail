@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rail-commute-v1';
+const CACHE_NAME = 'rail-commute-v2';
 const STATIC_ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

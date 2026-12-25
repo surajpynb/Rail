@@ -1,4 +1,4 @@
-# DHN ⇄ GMO रेल अलर्ट (Hindi Notifications · Real-Time Watcher · Single-Chat WhatsApp)
+# DHN ⇄ GMO रेल अलर्ट (Hindi Notifications · Real-Time Watcher · Critical Route News)
 
 A free, zero-dependency Node.js web app built for daily commuting between **Dhanbad Jn (`DHN`)** and **NSC Bose J Gomoh (`GMO`)** on an **8:00 AM – 2:00 PM** shift.
 
@@ -8,6 +8,7 @@ A free, zero-dependency Node.js web app built for daily commuting between **Dhan
   - Switch needed: `63541 के बजाय 13305 पकड़ें` · `धनबाद–सासाराम इंटरसिटी · ... कारण: 63541 65 मिनट लेट है...`
 - **Single-chat multi-recipient WhatsApp:** all daily alerts and live change updates come from the same sender number, so every message stays in **one continuous WhatsApp chat**. Start with only your number; add your father's number later in **Settings → WhatsApp**.
 - **24×7 Smart Real-Time Change Watcher:** polls live status during active commute windows (`04:45–07:30` and `13:30–16:45` IST) and notifies **immediately** in Hindi if the train you're supposed to board changes, cancels, diverts, changes platform (`PF 3 → PF 5`), or shifts delay by ≥ 10 min. Stops automatically once no train remains for the leg today.
+- **Critical DHN ⇄ GMO Route-News Alerts (free, Hindi only, no AI):** monitors Google News RSS (Hindi) every 15 min for serious route-specific rail news — accidents/derailments, track or asset damage, floods/landslides, train cancellations/route diversions/`मेगा ब्लॉक`, major disruptions, and rail-disrupting protests/strikes. Alerts go to the same Telegram chats (and browser/history) with the `🚆 DHN-GMO` marker. Routine announcements, special/new trains, schemes/quotas, crime/drugs, sports, recruitment, entertainment, personal or road incidents, planned bridge demolitions, and mock drills are filtered out. Only fresh stories (≤ 24h), max 3 per poll, with cross-source duplicate suppression; the first successful poll seeds silently so old news is never flooded.
 - **Auto Dual-Key Free Quota (up to 1,000 req/month):**
   - 1 free key (`railcore.tech` or `railradar.in`) = **500 req/month** (~20 min live polling during commute windows).
   - Both free keys with **Auto Dual-Key** = **1,000 req/month** with automatic failover (~10 min live polling during commute windows).
@@ -62,7 +63,20 @@ A ready-to-use [Dockerfile](Dockerfile) and [render.yaml](render.yaml) are inclu
    - `RAIL_PROVIDER=auto`
    - `RAILRADAR_API_KEY` (and optionally `RAILCORE_API_KEY` for 1,000 req/month)
    - `TELEGRAM_BOT_TOKEN=123456:ABC...`
-   - `TELEGRAM_CHAT_ID=123456789`
+   - `TELEGRAM_CHAT_ID=123456789,987654321` (comma-separated chat IDs for multiple people)
    - `WHATSAPP_MODE=disabled` (or `callmebot` / `meta` if using WhatsApp)
-   *(Because these are stored in environment variables, nothing is lost even if the free container restarts.)*
+   - Optional route-news tuning: `NEWS_WATCH_ENABLED=true` (defaults to on when Telegram is configured), `NEWS_POLL_MINUTES=15`, `NEWS_MAX_AGE_HOURS=24`, `NEWS_MAX_ALERTS_PER_POLL=3`
+   *(Because these are stored in environment variables, nothing is lost even if the free container restarts. Render's free filesystem is ephemeral, so settings changed only in the browser can reset on redeploy — keep secrets and toggles in Render env vars.)*
 4. Render's free web tier sleeps after 15 minutes of inactivity. Set up a free 10-minute ping on **cron-job.org** or **UptimeRobot** pointing at `https://<your-app>.onrender.com/api/health` so your server stays awake **24×7**!
+
+## Route-News Alerts: What to Expect
+
+- **Source:** free Google News RSS (Hindi edition, India) — no API key, no quota, no AI credits, no translation service.
+- **Relevance:** headline must mention Dhanbad/`धनबाद` or Gomoh/`गोमो`/`गोमोह` **and** rail context, plus a critical category:
+  - Rail accident / derailment / train fire or blast
+  - Track, bridge, signal, OHE, or coach damage / flood / landslide
+  - Cancellations, diversions/route changes, mega/traffic blocks, severely affected or stopped trains
+  - Protests/strikes that stop rail movement (`रेल रोको`, `ट्रैक जाम`)
+- **Noise excluded:** drug/crime busts, personal/road incidents, special/new train or scheme announcements, station upgrades, sports, recruitment, entertainment, politics, planned/controlled bridge demolitions, mock drills.
+- **Delivery rules:** first successful poll after startup seeds silently; only newer fresh stories alert; duplicate stories across sources are suppressed via article IDs + title-token similarity; up to 3 alerts per poll (oldest first, remainder waits for the next poll).
+- **Testing:** click **Settings → Watcher & Rules → Send Test Route-News Alert** or call `POST /api/notify/news-test`. Dashboard API (`GET /api/dashboard`) exposes `news` status (last poll, seed state, totals, last error).

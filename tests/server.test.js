@@ -112,3 +112,41 @@ test('scheduler sends primary Hindi alert then watches active window for immedia
     await srv.close();
   }
 });
+
+test('route-news status, settings, and test alert endpoint work through the server', async () => {
+  const srv = await startTempServer();
+  try {
+    const dashRes = await fetch(`${srv.baseUrl}/api/dashboard`);
+    assert.equal(dashRes.status, 200);
+    const dash = await dashRes.json();
+    assert.equal(dash.news.initialized, false);
+    assert.equal(dash.news.pollIntervalMinutes, 15);
+    assert.equal(dash.settings.newsWatch.enabled, false);
+
+    const putRes = await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        newsWatch: { enabled: true, pollIntervalMinutes: 30 },
+      }),
+    });
+    assert.equal(putRes.status, 200);
+    const putData = await putRes.json();
+    assert.equal(putData.settings.newsWatch.enabled, true);
+    assert.equal(putData.settings.newsWatch.pollIntervalMinutes, 30);
+    assert.equal(srv.newsWatcher.getStatus().pollIntervalMinutes, 30);
+
+    const testRes = await fetch(`${srv.baseUrl}/api/notify/news-test`, { method: 'POST' });
+    assert.equal(testRes.status, 200);
+    const testData = await testRes.json();
+    assert.equal(testData.sent, true);
+    assert.match(testData.entry.title, /रूट अलर्ट \(टेस्ट\)/);
+    assert.equal(testData.entry.changeType, 'route_news');
+
+    const histRes = await fetch(`${srv.baseUrl}/api/history`);
+    const hist = await histRes.json();
+    assert.equal(hist.history[0].category, 'route_news');
+  } finally {
+    await srv.close();
+  }
+});

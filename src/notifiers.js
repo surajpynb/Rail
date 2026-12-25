@@ -366,4 +366,82 @@ export class NotificationDispatcher {
     this.broadcast('history_updated', { latest: entry });
     return entry;
   }
+
+  /**
+   * Dispatch a critical DHN <-> GMO route-news alert through the same channels,
+   * history, and Telegram marker pipeline used by train alerts.
+   */
+  async dispatchRouteNews(
+    alert,
+    { trigger = 'critical_route_news', dedupeKey = null, channels = null } = {}
+  ) {
+    const settings = this.store.getSettings();
+    const useBrowser = channels
+      ? channels.includes('browser')
+      : settings.notifications.browserEnabled;
+    const useWhatsApp = channels
+      ? channels.includes('whatsapp')
+      : settings.notifications.whatsapp?.mode !== 'disabled';
+    const tgConfig = settings.notifications.telegram || {};
+    const useTelegram = channels
+      ? channels.includes('telegram')
+      : Boolean(tgConfig.enabled && tgConfig.botToken && (tgConfig.chatIds || []).length);
+
+    const title = alert.title;
+    const body = alert.body;
+    const whatsappText = `*${title}*\n${body}`;
+    const telegramText = `🚆 DHN-GMO\n${title}\n${body}`;
+    const severity = alert.severity || 'warning';
+
+    const delivery = {
+      browser: { sent: false, activeClients: this.getClientCount() },
+      whatsapp: {
+        sent: false,
+        mode: settings.notifications.whatsapp?.mode || 'disabled',
+        recipients: [],
+      },
+      telegram: { sent: false, mode: tgConfig.enabled ? 'telegram' : 'disabled', results: [] },
+    };
+
+    const entry = {
+      id: crypto.randomUUID(),
+      sentAt: new Date().toISOString(),
+      trigger,
+      changeType: 'route_news',
+      category: 'route_news',
+      language: 'hi',
+      legId: 'route_news',
+      severity,
+      title,
+      body,
+      whatsappText,
+      telegramText,
+      provider: alert.source || 'google_news_hi',
+      signature: dedupeKey || alert.url || title,
+      dedupeKey,
+      source: alert.source || '',
+      sourceUrl: alert.url || '',
+      publishedAt: alert.publishedAt || null,
+      categoryLabel: alert.categoryLabel || 'रूट अलर्ट',
+      delivery,
+    };
+
+    if (useBrowser) {
+      this.broadcast('notification', entry);
+      delivery.browser = { sent: true, activeClients: this.getClientCount() };
+    }
+
+    if (useWhatsApp) {
+      delivery.whatsapp = await this.sendWhatsApp(whatsappText, settings.notifications.whatsapp);
+    }
+
+    if (useTelegram) {
+      delivery.telegram = await this.sendTelegram(telegramText, tgConfig);
+    }
+
+    entry.delivery = delivery;
+    this.store.recordNotification(entry);
+    this.broadcast('history_updated', { latest: entry });
+    return entry;
+  }
 }

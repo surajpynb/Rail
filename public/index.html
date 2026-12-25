@@ -251,6 +251,22 @@
             <input id="browserEnabled" type="checkbox" />
             <span>Enable browser notifications</span>
           </label>
+          <label class="toggle-row">
+            <input id="newsEnabled" type="checkbox" />
+            <span>Critical DHN ⇄ GMO route news alerts (Hindi, Telegram/browser)</span>
+          </label>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="newsInterval">Route News Check Interval (min)</label>
+              <input id="newsInterval" type="number" min="5" max="120" />
+              <p class="hint">Free Hindi Google News RSS check for serious DHN ⇄ GMO disruptions only (accidents, track damage, cancellations, blocks, floods, protests).</p>
+            </div>
+          </div>
+          <div class="wa-test-row">
+            <button id="testNewsBtn" type="button" class="btn btn-secondary btn-sm">Send Test Route-News Alert</button>
+            <span id="newsTestResult" class="hint"></span>
+          </div>
 
           <div class="field-grid">
             <div class="field">

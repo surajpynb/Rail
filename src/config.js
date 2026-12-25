@@ -77,11 +77,25 @@ function parseTelegramChatIds(raw) {
     .filter(Boolean);
 }
 
+function parseBoolEnv(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  return !['0', 'false', 'no', 'off', 'disabled'].includes(String(raw).trim().toLowerCase());
+}
+
+function clampIntEnv(raw, fallback, min, max) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
 export function createDefaultSettings() {
   const telegramChatIds = parseTelegramChatIds(
     process.env.TELEGRAM_CHAT_ID || process.env.TELEGRAM_CHAT_IDS
   );
   const telegramBotToken = process.env.TELEGRAM_BOT_TOKEN || '';
+  const telegramConfigured = Boolean(telegramBotToken && telegramChatIds.length);
+  const newsEnabled = parseBoolEnv(process.env.NEWS_WATCH_ENABLED, telegramConfigured);
 
   return {
     // 'demo' | 'railcore' | 'railradar' | 'auto' (rotates/fails over between configured free keys)
@@ -154,7 +168,29 @@ export function createDefaultSettings() {
     },
     trains: cloneDefaultTrains(),
     schedulerEnabled: true,
+    newsWatch: {
+      // Free Hindi Google News RSS critical route-news watcher.
+      enabled: newsEnabled,
+      pollIntervalMinutes: clampIntEnv(process.env.NEWS_POLL_MINUTES, 15, 5, 120),
+      maxAgeHours: clampIntEnv(process.env.NEWS_MAX_AGE_HOURS, 24, 1, 72),
+      maxAlertsPerPoll: clampIntEnv(process.env.NEWS_MAX_ALERTS_PER_POLL, 3, 1, 5),
+    },
     stationCacheSeconds: 90,
+  };
+}
+
+export function createDefaultNewsState() {
+  return {
+    initialized: false,
+    seen: {},
+    recentEvents: [],
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    lastAlertAt: null,
+    lastError: null,
+    totalAlerts: 0,
+    seededAt: null,
+    seededCount: 0,
   };
 }
 
@@ -174,6 +210,7 @@ export function createDefaultState() {
     lastWatchPoll: {}, // { "morning": epochMs, "afternoon": epochMs }
     history: [],
     lastChecked: {},
+    news: createDefaultNewsState(),
   };
 }
 
@@ -311,6 +348,12 @@ export class AppStore {
       },
       trains: s.trains,
       schedulerEnabled: Boolean(s.schedulerEnabled),
+      newsWatch: {
+        enabled: s.newsWatch?.enabled !== false,
+        pollIntervalMinutes: Number(s.newsWatch?.pollIntervalMinutes || 15),
+        maxAgeHours: Number(s.newsWatch?.maxAgeHours || 24),
+        maxAlertsPerPoll: Number(s.newsWatch?.maxAlertsPerPoll || 3),
+      },
       stationCacheSeconds: s.stationCacheSeconds ?? 90,
     };
   }
@@ -432,6 +475,11 @@ export class AppStore {
     }
     if (!this.state.activeAlerts) this.state.activeAlerts = {};
     if (!this.state.lastWatchPoll) this.state.lastWatchPoll = {};
+    if (!this.state.news || typeof this.state.news !== 'object') this.state.news = createDefaultNewsState();
+    if (!this.state.news.seen || typeof this.state.news.seen !== 'object') {
+      this.state.news.seen = {};
+    }
+    if (!Array.isArray(this.state.news.recentEvents)) this.state.news.recentEvents = [];
     return this.state;
   }
 
