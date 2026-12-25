@@ -1,0 +1,475 @@
+import {
+  formatMinutes,
+  formatMinutes12h,
+  parseTimeToMinutes,
+  signedMinuteDiff,
+} from './time.js';
+import { LEGS_META } from './trains.js';
+
+function getDuration(train) {
+  if (Number.isFinite(Number(train.durationMinutes)) && Number(train.durationMinutes) > 0) {
+    return Number(train.durationMinutes);
+  }
+  const dep = parseTimeToMinutes(train.scheduledDeparture);
+  const arr = parseTimeToMinutes(train.scheduledArrival);
+  if (dep !== null && arr !== null) {
+    let diff = arr - dep;
+    if (diff <= 0) diff += 1440;
+    return diff;
+  }
+  return 40;
+}
+
+function getHindiTrainName(train) {
+  return (train?.hindiName && String(train.hindiName).trim()) || train?.name || '';
+}
+
+function buildTrainEvaluation(train, liveEntry, nowMinutes, dayName, legConfig, legId) {
+  const schedDepMin = parseTimeToMinutes(train.scheduledDeparture);
+  const durationMin = getDuration(train);
+  const runsBySchedule = !Array.isArray(train.runningDays) || train.runningDays.includes(dayName);
+  const hasLive = Boolean(liveEntry);
+
+  const status = liveEntry?.status || (runsBySchedule ? 'scheduled' : 'not_running');
+  const delayMin = Number.isFinite(Number(liveEntry?.departureDelayMinutes))
+    ? Math.round(Number(liveEntry.departureDelayMinutes))
+    : 0;
+
+  let estDepMin = schedDepMin;
+  if (liveEntry?.estimatedDeparture) {
+    const parsed = parseTimeToMinutes(liveEntry.estimatedDeparture);
+    if (parsed !== null) estDepMin = parsed;
+  } else if (schedDepMin !== null && delayMin !== 0) {
+    estDepMin = (schedDepMin + delayMin + 1440) % 1440;
+  }
+
+  const estArrMin = estDepMin !== null ? (estDepMin + durationMin) % 1440 : null;
+  const minsUntilDep = estDepMin !== null ? signedMinuteDiff(estDepMin, nowMinutes) : -999;
+  const walkBuffer = Number(legConfig?.walkBufferMinutes ?? 5);
+
+  let eligible = true;
+  let skipReason = null;
+
+  if (!train.enabled) {
+    eligible = false;
+    skipReason = 'Disabled in settings';
+  } else if (!runsBySchedule && !hasLive) {
+    eligible = false;
+    skipReason = `Does not run on ${dayName}`;
+  } else if (status === 'cancelled') {
+    eligible = false;
+    skipReason = liveEntry?.message || 'Cancelled today';
+  } else if (status === 'diverted') {
+    eligible = false;
+    skipReason = liveEntry?.message || 'Diverted away from usual route';
+  } else if (status === 'departed' || minsUntilDep < walkBuffer) {
+    eligible = false;
+    skipReason =
+      status === 'departed' || minsUntilDep < 0
+        ? 'Already departed'
+        : `Leaves in ${minsUntilDep} min (less than ${walkBuffer} min buffer)`;
+  }
+
+  let arrivesOnTime = true;
+  let lateByMinutes = 0;
+  if (legId === 'morning' && estArrMin !== null) {
+    const deadlineMin = parseTimeToMinutes(legConfig?.deadlineTime || '08:00') ?? 480;
+    const bufferMin = Number(legConfig?.arrivalBufferMinutes ?? 5);
+    const targetArrMin = deadlineMin - bufferMin;
+    const rawDiffFromDeadline = signedMinuteDiff(estArrMin, deadlineMin);
+    const rawDiffFromTarget = signedMinuteDiff(estArrMin, targetArrMin);
+    arrivesOnTime = rawDiffFromTarget <= 0;
+    lateByMinutes = Math.max(0, rawDiffFromDeadline);
+  }
+
+  if (eligible && legId === 'afternoon' && estDepMin !== null) {
+    const earliestMin = parseTimeToMinutes(legConfig?.earliestDepartureTime || '14:00') ?? 840;
+    if (signedMinuteDiff(estDepMin, earliestMin) < 0) {
+      eligible = false;
+      skipReason = `Departs before ${legConfig?.earliestDepartureTime || '14:00'} shift end`;
+    }
+  }
+
+  if (eligible && legId === 'morning' && estDepMin !== null) {
+    const earliestUseful = parseTimeToMinutes(legConfig?.earliestUsefulDeparture || '03:00') ?? 180;
+    const isUsual = train.number === legConfig?.usualTrainNumber;
+    if (!isUsual && signedMinuteDiff(estDepMin, earliestUseful) < 0) {
+      eligible = false;
+      skipReason = `Departs earlier than ${legConfig?.earliestUsefulDeparture || '03:00'} preference`;
+    }
+  }
+
+  return {
+    number: train.number,
+    name: train.name,
+    hindiName: getHindiTrainName(train),
+    type: train.type,
+    scheduledDeparture: train.scheduledDeparture,
+    scheduledArrival: train.scheduledArrival,
+    durationMinutes: durationMin,
+    estimatedDeparture: estDepMin !== null ? formatMinutes(estDepMin) : null,
+    estimatedDeparture12h: estDepMin !== null ? formatMinutes12h(estDepMin) : null,
+    estimatedArrival: estArrMin !== null ? formatMinutes(estArrMin) : null,
+    estimatedArrival12h: estArrMin !== null ? formatMinutes12h(estArrMin) : null,
+    estDepMin,
+    estArrMin,
+    minutesUntilDeparture: minsUntilDep,
+    delayMinutes: delayMin,
+    platform: liveEntry?.platform ?? train.defaultPlatform ?? null,
+    platformBasis: liveEntry?.platformBasis ?? (train.defaultPlatform ? 'typical' : null),
+    status,
+    timingBasis: liveEntry?.timingBasis ?? 'scheduled',
+    message: liveEntry?.message ?? null,
+    runsToday: runsBySchedule || hasLive,
+    eligible,
+    skipReason,
+    arrivesOnTime,
+    lateByMinutes,
+  };
+}
+
+function buildUsualProblemReasonHindi(usualEval, legId, legConfig) {
+  const num = usualEval?.number || legConfig.usualTrainNumber;
+  if (!usualEval) {
+    return `${num} समय-सारणी में उपलब्ध नहीं है`;
+  }
+  if (usualEval.status === 'cancelled') {
+    return `${num} आज रद्द है`;
+  }
+  if (usualEval.status === 'diverted') {
+    return `${num} आज दूसरे मार्ग से चलाई जा रही है`;
+  }
+  if (!usualEval.runsToday) {
+    return `${num} आज नहीं चलती`;
+  }
+  if (usualEval.status === 'departed' || usualEval.minutesUntilDeparture < 0) {
+    return `${num} पहले ही छूट चुकी है`;
+  }
+  const walkBuffer = Number(legConfig?.walkBufferMinutes ?? 5);
+  if (usualEval.minutesUntilDeparture < walkBuffer) {
+    return `${num} ${usualEval.minutesUntilDeparture} मिनट में छूट रही है, पकड़ना मुश्किल है`;
+  }
+  if (legId === 'morning' && !usualEval.arrivesOnTime) {
+    const targetLabel = legConfig.deadlineTime || '08:00';
+    return `${num} ${usualEval.delayMinutes} मिनट लेट है (गोमोह ~${usualEval.estimatedArrival} बजे पहुँचेगी, ${targetLabel} के बाद)`;
+  }
+  const maxDelay = Number(legConfig?.maxUsualDelayMinutes ?? 45);
+  if (usualEval.delayMinutes > maxDelay) {
+    return `${num} ${usualEval.delayMinutes} मिनट लेट है (अब ${usualEval.estimatedDeparture} बजे चलेगी)`;
+  }
+  return `${num} अभी उपलब्ध नहीं है`;
+}
+
+function formatHindiTiming(meta, chosen) {
+  const pfPart = chosen.platform ? ` (PF ${chosen.platform})` : '';
+  const delayPart =
+    chosen.delayMinutes > 0 ? ` (+${chosen.delayMinutes} मि. लेट)` : '';
+  return `${meta.fromHindi} से ${chosen.estimatedDeparture} बजे${delayPart}${pfPart} · ${meta.toHindi} ~${chosen.estimatedArrival} बजे`;
+}
+
+function formatHindiNotification({ meta, chosen, usualNumber, switchedFromUsual, severity, reason }) {
+  if (!chosen) {
+    return {
+      title: `कोई ट्रेन उपलब्ध नहीं (${meta.fromHindi} → ${meta.toHindi})`,
+      body: reason || `${meta.fromHindi} → ${meta.toHindi} के लिए लाइव स्थिति देखें।`,
+    };
+  }
+
+  const timing = formatHindiTiming(meta, chosen);
+
+  if (!switchedFromUsual && severity === 'ok') {
+    // Strictly clean: ONLY which train to board + time / PF / ETA (in Hindi)
+    return {
+      title: `${chosen.number} ${chosen.hindiName} पकड़ें`,
+      body: timing,
+    };
+  }
+
+  if (switchedFromUsual) {
+    return {
+      title: `${usualNumber} के बजाय ${chosen.number} पकड़ें`,
+      body: `${chosen.hindiName} · ${timing}। कारण: ${reason}।`,
+    };
+  }
+
+  return {
+    title: `${chosen.number} ${chosen.hindiName} पकड़ें (लेट)`,
+    body: `${timing}। सूचना: ${reason}।`,
+  };
+}
+
+/**
+ * Evaluate all trains on a leg and produce both the detailed board view AND
+ * the Hindi-only notification message requested by the user.
+ */
+export function recommendTrain({ legId, trains, board, settings, evalTime }) {
+  const meta = LEGS_META[legId];
+  const legConfig = settings.legs[legId];
+  const usualNumber = String(legConfig.usualTrainNumber || '').trim();
+  const nowMinutes = evalTime.minutesOfDay;
+  const dayName = evalTime.dayName;
+
+  const evaluations = (trains || []).map((t) =>
+    buildTrainEvaluation(
+      t,
+      board?.trainsByNumber?.[t.number] || null,
+      nowMinutes,
+      dayName,
+      legConfig,
+      legId
+    )
+  );
+
+  const sortedEvaluations = [...evaluations].sort((a, b) => {
+    const aMin = a.estDepMin ?? parseTimeToMinutes(a.scheduledDeparture) ?? 0;
+    const bMin = b.estDepMin ?? parseTimeToMinutes(b.scheduledDeparture) ?? 0;
+    return signedMinuteDiff(aMin, bMin);
+  });
+
+  const usualEval = evaluations.find((e) => e.number === usualNumber) || null;
+  const maxDelay = Number(legConfig.maxUsualDelayMinutes ?? (legId === 'morning' ? 45 : 60));
+
+  let chosen = null;
+  let switchedFromUsual = false;
+  let severity = 'ok'; // 'ok' | 'switch' | 'warning'
+  let reason = null;
+
+  const eligible = evaluations.filter((e) => e.eligible);
+
+  if (legId === 'morning') {
+    const usualIsGood =
+      Boolean(usualEval?.eligible) &&
+      usualEval.arrivesOnTime &&
+      usualEval.delayMinutes <= maxDelay;
+
+    if (usualIsGood) {
+      chosen = usualEval;
+      severity = 'ok';
+    } else {
+      const onTimeAlts = eligible.filter((e) => e.number !== usualNumber && e.arrivesOnTime);
+      if (onTimeAlts.length > 0) {
+        onTimeAlts.sort((a, b) => {
+          const depDiff = signedMinuteDiff(b.estDepMin, a.estDepMin);
+          if (depDiff !== 0) return depDiff;
+          return a.durationMinutes - b.durationMinutes;
+        });
+        chosen = onTimeAlts[0];
+        switchedFromUsual = true;
+        severity = 'switch';
+        reason = buildUsualProblemReasonHindi(usualEval, legId, legConfig);
+      } else if (usualEval?.eligible) {
+        const allSortable = [...eligible].sort((a, b) =>
+          signedMinuteDiff(a.estArrMin, b.estArrMin)
+        );
+        chosen = allSortable[0];
+        if (chosen.number !== usualNumber) {
+          switchedFromUsual = true;
+          severity = 'warning';
+          reason = `${buildUsualProblemReasonHindi(usualEval, legId, legConfig)} — ${chosen.number} पहले (~${chosen.estimatedArrival} बजे) पहुँचेगी`;
+        } else {
+          severity = 'warning';
+          reason = `कोई जल्दी ट्रेन उपलब्ध नहीं; ${chosen.number} गोमोह ~${chosen.estimatedArrival} बजे पहुँचेगी (${chosen.lateByMinutes} मिनट लेट)`;
+        }
+      } else if (eligible.length > 0) {
+        const lateAlts = [...eligible].sort((a, b) =>
+          signedMinuteDiff(a.estArrMin, b.estArrMin)
+        );
+        chosen = lateAlts[0];
+        switchedFromUsual = true;
+        severity = 'warning';
+        const baseProblem = buildUsualProblemReasonHindi(usualEval, legId, legConfig);
+        reason = chosen.arrivesOnTime
+          ? baseProblem
+          : `${baseProblem} और कोई पहले की ट्रेन बाकी नहीं है (गोमोह ~${chosen.estimatedArrival} बजे, ${chosen.lateByMinutes} मिनट लेट)`;
+      } else {
+        severity = 'warning';
+        switchedFromUsual = true;
+        reason = `${buildUsualProblemReasonHindi(usualEval, legId, legConfig)} और आज कोई अन्य ट्रेन उपलब्ध नहीं है`;
+      }
+    }
+  } else {
+    const earliestArrAlts = [...eligible].sort((a, b) =>
+      signedMinuteDiff(a.estArrMin, b.estArrMin)
+    );
+    const bestOverall = earliestArrAlts[0] || null;
+    const usualBeatsOrMatches =
+      usualEval?.eligible &&
+      bestOverall &&
+      signedMinuteDiff(usualEval.estArrMin, bestOverall.estArrMin) <= 0;
+
+    if (
+      usualEval?.eligible &&
+      usualEval.delayMinutes <= maxDelay &&
+      usualBeatsOrMatches
+    ) {
+      chosen = usualEval;
+      severity = 'ok';
+    } else if (bestOverall && bestOverall.number !== usualNumber) {
+      chosen = bestOverall;
+      switchedFromUsual = true;
+      severity = 'switch';
+      if (usualEval?.eligible && signedMinuteDiff(bestOverall.estArrMin, usualEval.estArrMin) < 0) {
+        const savedMin = Math.abs(signedMinuteDiff(bestOverall.estArrMin, usualEval.estArrMin));
+        reason = `${usualEval.number} ${usualEval.delayMinutes} मिनट लेट है (धनबाद ~${usualEval.estimatedArrival} बजे); ${chosen.number} ${savedMin} मिनट पहले (~${chosen.estimatedArrival} बजे) पहुँचेगी`;
+      } else {
+        reason = buildUsualProblemReasonHindi(usualEval, legId, legConfig);
+      }
+    } else if (usualEval?.eligible) {
+      chosen = usualEval;
+      severity = usualEval.delayMinutes > maxDelay ? 'warning' : 'ok';
+      if (usualEval.delayMinutes > maxDelay) {
+        reason = `${usualEval.number} ${usualEval.delayMinutes} मिनट लेट है, फिर भी यही सबसे जल्दी घर पहुँचाएगी`;
+      }
+    } else {
+      severity = 'warning';
+      switchedFromUsual = true;
+      reason = `${buildUsualProblemReasonHindi(usualEval, legId, legConfig)} और आज वापसी की कोई अन्य ट्रेन बाकी नहीं है`;
+    }
+  }
+
+  const notification = formatHindiNotification({
+    meta,
+    chosen,
+    usualNumber,
+    switchedFromUsual,
+    severity,
+    reason,
+  });
+
+  const annotatedTrains = sortedEvaluations.map((e) => ({
+    ...e,
+    isUsual: e.number === usualNumber,
+    isRecommended: chosen?.number === e.number,
+  }));
+
+  const signature = chosen
+    ? `${legId}:${chosen.number}:${switchedFromUsual ? 'SW' : 'OK'}:${chosen.estimatedDeparture}:${chosen.platform || ''}:${chosen.status}`
+    : `${legId}:NONE:${severity}`;
+
+  // Compact snapshot stored by the real-time watcher to detect schedule/platform/delay changes immediately.
+  const trackedSnapshot = {
+    recommendedNumber: chosen?.number || null,
+    recommendedName: chosen?.hindiName || null,
+    estimatedDeparture: chosen?.estimatedDeparture || null,
+    estimatedArrival: chosen?.estimatedArrival || null,
+    delayMinutes: chosen?.delayMinutes ?? 0,
+    platform: chosen?.platform || null,
+    status: chosen?.status || 'none',
+    switchedFromUsual,
+    severity,
+    signature,
+    usualStatus: usualEval?.status || 'unknown',
+    usualDelayMinutes: usualEval?.delayMinutes ?? 0,
+    usualPlatform: usualEval?.platform || null,
+  };
+
+  return {
+    legId,
+    meta,
+    evalTime,
+    provider: board?.provider || 'demo',
+    scenarioId: board?.scenarioId || null,
+    isLive: Boolean(board?.isLive),
+    fromCache: Boolean(board?.fromCache),
+    fallbackReason: board?.fallbackReason || null,
+    fetchedAt: board?.fetchedAt || new Date().toISOString(),
+    usualTrainNumber: usualNumber,
+    switchedFromUsual,
+    severity,
+    reason,
+    recommended: chosen,
+    notification,
+    whatsappText: formatWhatsAppText(notification),
+    signature,
+    trackedSnapshot,
+    candidates: annotatedTrains,
+  };
+}
+
+/**
+ * Compare a previously sent snapshot against the latest live evaluation and
+ * return a crisp Hindi immediate-change alert if anything meaningful changed:
+ * - Recommended train switched (e.g. cancellation, major delay, faster train)
+ * - Delay on the train we told him to board changed by >= delayThresholdMinutes
+ * - Platform changed on the train we told him to board
+ * - Train we told him to board got cancelled or diverted
+ */
+export function detectScheduleChange(previousSnapshot, recommendation, { delayThresholdMinutes = 10 } = {}) {
+  if (!previousSnapshot) return null;
+
+  const curr = recommendation.trackedSnapshot;
+  const meta = recommendation.meta;
+  const chosen = recommendation.recommended;
+
+  // 1. Recommended train itself changed (most important!)
+  if (previousSnapshot.recommendedNumber !== curr.recommendedNumber) {
+    const prevNum = previousSnapshot.recommendedNumber || recommendation.usualTrainNumber;
+    if (!chosen) {
+      return {
+        changeType: 'no_train',
+        severity: 'warning',
+        title: `तुरंत अपडेट: ${prevNum} अब उपलब्ध नहीं`,
+        body: `${recommendation.reason || `${meta.fromHindi} → ${meta.toHindi} के लिए लाइव स्थिति देखें।`}`,
+      };
+    }
+    const timing = formatHindiTiming(meta, chosen);
+    const reasonText =
+      recommendation.reason ||
+      (previousSnapshot.recommendedNumber
+        ? `${previousSnapshot.recommendedNumber} के समय या स्थिति में बदलाव हुआ है`
+        : 'ताज़ा लाइव स्थिति के अनुसार');
+    return {
+      changeType: 'train_switched',
+      severity: 'switch',
+      title: `तुरंत अपडेट: अब ${prevNum} के बजाय ${chosen.number} पकड़ें`,
+      body: `${chosen.hindiName} · ${timing}। कारण: ${reasonText}।`,
+    };
+  }
+
+  // Same recommended train — inspect delay, platform, status shifts
+  if (!chosen) return null;
+
+  const changes = [];
+  let severity = recommendation.severity === 'ok' ? 'switch' : recommendation.severity;
+
+  if (previousSnapshot.status !== curr.status && (curr.status === 'cancelled' || curr.status === 'diverted')) {
+    changes.push(curr.status === 'cancelled' ? 'यह ट्रेन रद्द हो गई है' : 'यह ट्रेन दूसरे मार्ग से जा रही है');
+    severity = 'warning';
+  }
+
+  const delayDiff = curr.delayMinutes - (previousSnapshot.delayMinutes ?? 0);
+  if (Math.abs(delayDiff) >= delayThresholdMinutes) {
+    if (curr.delayMinutes === 0) {
+      changes.push(`अब समय पर चल रही है (पहले ${previousSnapshot.delayMinutes} मि. लेट थी)`);
+    } else if (delayDiff > 0) {
+      changes.push(`अब ${curr.delayMinutes} मि. लेट है (पहले ${previousSnapshot.estimatedDeparture} बजे थी, अब ${chosen.estimatedDeparture} बजे चलेगी)`);
+    } else {
+      changes.push(`अब देरी कम होकर ${curr.delayMinutes} मि. हो गई (अब ${chosen.estimatedDeparture} बजे चलेगी)`);
+    }
+  }
+
+  const prevPf = previousSnapshot.platform || null;
+  const currPf = curr.platform || null;
+  if (prevPf && currPf && prevPf !== currPf) {
+    changes.push(`प्लेटफ़ॉर्म PF ${prevPf} से बदलकर PF ${currPf} हो गया`);
+  }
+
+  if (changes.length === 0) return null;
+
+  const timing = formatHindiTiming(meta, chosen);
+  const headlinePrefix =
+    changes.length === 1 && prevPf && currPf && prevPf !== currPf
+      ? `प्लेटफ़ॉर्म बदला: ${chosen.number} अब PF ${currPf} पर`
+      : `समय बदला: ${chosen.number} अपडेट`;
+
+  return {
+    changeType: 'schedule_updated',
+    severity,
+    title: headlinePrefix,
+    body: `${chosen.hindiName} · ${timing}। बदलाव: ${changes.join('; ')}।`,
+  };
+}
+
+export function formatWhatsAppText(notification) {
+  return `*${notification.title}*\n${notification.body}`;
+}

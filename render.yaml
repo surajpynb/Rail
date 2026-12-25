@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: dhn-gmo-rail-alert
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: RAIL_PROVIDER
+        value: "auto"
+      - key: RAILCORE_API_KEY
+        sync: false
+      - key: RAILRADAR_API_KEY
+        sync: false
+      - key: WHATSAPP_MODE
+        value: "greenapi"
+      - key: GREENAPI_API_URL
+        sync: false
+      - key: GREENAPI_ID_INSTANCE
+        sync: false
+      - key: GREENAPI_API_TOKEN
+        sync: false
+      - key: CALLMEBOT_PHONE
+        sync: false
+      - key: CALLMEBOT_API_KEY
+        sync: false
+      - key: META_WA_TOKEN
+        sync: false
+      - key: META_WA_PHONE_NUMBER_ID
+        sync: false
+      - key: META_WA_TO
+        sync: false
+      - key: META_WA_TEMPLATE_NAME
+        sync: false
+      - key: META_WA_TEMPLATE_LANG
+        value: "hi"
+      - key: CRON_SECRET
+        sync: false

@@ -1,0 +1,17 @@
+{
+  "name": "DHN ⇄ GMO Rail Commute",
+  "short_name": "Rail Alert",
+  "description": "Daily live-status train board recommendations and alerts between Dhanbad Jn and Gomoh Jn.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F2EC",
+  "theme_color": "#0D6E4E",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

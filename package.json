@@ -1,0 +1,15 @@
+{
+  "name": "rail-commute-notifier",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Free Dhanbad (DHN) <-> Gomoh (GMO) daily train recommendation and notification web app",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

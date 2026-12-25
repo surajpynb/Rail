@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0D6E4E" />
+  <title>DHN ⇄ GMO रेल अलर्ट</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" alt="" class="brand-icon" />
+        <div>
+          <h1 class="brand-title">DHN <span class="brand-arrow">⇄</span> GMO</h1>
+          <p class="brand-subtitle">धनबाद · गोमोह लाइव रेल अलर्ट (हिन्दी नोटिफिकेशन)</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="status-chips">
+          <span id="clockBadge" class="chip chip-mono" title="Current IST time">--:-- IST</span>
+          <span id="providerBadge" class="chip chip-demo">DEMO</span>
+          <span id="quotaBadge" class="chip chip-mono" title="Monthly API usage">0 / 500 API</span>
+        </div>
+        <button id="permBtn" type="button" class="btn btn-secondary btn-sm">Enable Alerts</button>
+        <button id="settingsBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Open settings">
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="fallbackBanner" class="banner banner-warn hidden" role="status"></div>
+
+      <div class="leg-bar">
+        <div class="leg-tabs" role="tablist" aria-label="Commute leg">
+          <button
+            id="tabMorning"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            class="leg-tab active"
+            data-leg="morning"
+          >
+            <span class="leg-tab-title">Morning · DHN → GMO</span>
+            <span class="leg-tab-sub">सुबह 08:00 बजे तक पहुँचना</span>
+          </button>
+          <button
+            id="tabAfternoon"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            class="leg-tab"
+            data-leg="afternoon"
+          >
+            <span class="leg-tab-title">Return · GMO → DHN</span>
+            <span class="leg-tab-sub">दोपहर 02:00 बजे के बाद वापसी</span>
+          </button>
+        </div>
+
+        <button id="refreshBtn" type="button" class="btn btn-secondary btn-sm">
+          Check Now
+        </button>
+      </div>
+
+      <section id="heroCard" class="hero-card hero-ok" aria-live="polite">
+        <div class="hero-top">
+          <span id="heroPill" class="state-pill pill-ok">रोज़ की ट्रेन</span>
+          <span id="heroEvalMeta" class="hero-meta-text">Evaluated at --:-- IST</span>
+        </div>
+
+        <h2 id="heroTitle" class="hero-title">स्थिति लोड हो रही है…</h2>
+        <p id="heroBody" class="hero-body"></p>
+
+        <div id="reasonCallout" class="reason-callout hidden">
+          <span class="reason-label">दूसरी ट्रेन क्यों</span>
+          <span id="reasonText"></span>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="metric">
+            <span class="metric-label" id="metricFromLabel">धनबाद से</span>
+            <span class="metric-value mono" id="metricDep">--:--</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">प्लेटफ़ॉर्म</span>
+            <span class="metric-value mono" id="metricPlatform">--</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label" id="metricToLabel">गोमोह पहुँच</span>
+            <span class="metric-value mono" id="metricArr">--:--</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">स्थिति</span>
+            <span class="metric-value" id="metricDelay">--</span>
+          </div>
+        </div>
+
+        <div class="hero-actions">
+          <button id="sendNotifBtn" type="button" class="btn btn-primary">
+            Send Hindi Notification
+          </button>
+          <button id="simChangeBtn" type="button" class="btn btn-secondary">
+            Test Live Change Alert
+          </button>
+          <button id="togglePreviewBtn" type="button" class="btn btn-ghost">
+            WhatsApp Preview
+          </button>
+          <span id="sseStatus" class="sse-indicator" title="Live connection for real-time alerts">
+            <span class="dot"></span>
+            <span id="sseStatusText">Connecting…</span>
+          </span>
+        </div>
+
+        <div id="waPreview" class="wa-preview hidden">
+          <div class="wa-preview-label">WhatsApp message (single continuous chat · Hindi only)</div>
+          <div id="waPreviewText" class="wa-bubble"></div>
+        </div>
+      </section>
+
+      <section class="panel scenario-panel">
+        <div class="panel-header">
+          <div>
+            <h3 class="panel-title">Test Scenarios</h3>
+            <p class="panel-sub">Simulate delays, cancellations, or platform changes (uses pinned IST morning/afternoon clocks).</p>
+          </div>
+          <button id="clearScenarioBtn" type="button" class="btn btn-ghost btn-sm hidden">
+            Exit Simulation
+          </button>
+        </div>
+        <div id="scenarioList" class="scenario-chips"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h3 class="panel-title" id="boardTitle">Candidate Trains · DHN → GMO</h3>
+            <p class="panel-sub">Every enabled train evaluated against live status and your shift window.</p>
+          </div>
+          <span id="usualTag" class="chip">Usual: 63541</span>
+        </div>
+        <div class="table-wrap">
+          <table class="board-table">
+            <thead>
+              <tr>
+                <th>Train</th>
+                <th>Scheduled</th>
+                <th>Estimated</th>
+                <th>Delay</th>
+                <th>PF</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="boardBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="bottom-grid">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">24×7 Live Watcher &amp; Schedule (IST)</h3>
+              <p class="panel-sub">Sends primary Hindi alert, then watches active window for any schedule/platform changes.</p>
+            </div>
+            <span id="schedulerBadge" class="chip chip-ok">Active</span>
+          </div>
+          <ul id="scheduleList" class="schedule-list"></ul>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">Notification Log (हिन्दी)</h3>
+              <p class="panel-sub">All browser &amp; single-chat WhatsApp alerts sent by the app.</p>
+            </div>
+            <span id="historyCount" class="chip chip-mono">0</span>
+          </div>
+          <ul id="historyList" class="history-list"></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="settingsHeading" class="modal-title">Settings</h2>
+          <p class="modal-sub">Live API keys, real-time watcher, train list, and single-chat WhatsApp recipients.</p>
+        </div>
+        <button id="closeSettingsBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Close settings">Close</button>
+      </div>
+
+      <div class="modal-tabs" role="tablist">
+        <button type="button" class="modal-tab active" data-pane="paneApi">Live API</button>
+        <button type="button" class="modal-tab" data-pane="paneRules">Watcher &amp; Rules</button>
+        <button type="button" class="modal-tab" data-pane="paneTrains">Train List</button>
+        <button type="button" class="modal-tab" data-pane="paneWhatsapp">WhatsApp</button>
+      </div>
+
+      <form id="settingsForm" class="modal-body">
+        <!-- Live API Pane -->
+        <div id="paneApi" class="tab-pane active">
+          <div class="field">
+            <label for="providerSelect">Live Train Data Provider</label>
+            <select id="providerSelect">
+              <option value="demo">Demo Simulator (no API key needed)</option>
+              <option value="auto">Auto Dual-Key (uses both free keys = 1,000 req/mo + failover)</option>
+              <option value="railcore">RailCore (free tier: 500 req/month)</option>
+              <option value="railradar">RailRadar (free tier: 500 req/month)</option>
+            </select>
+            <p class="hint">Tip: adding both free keys and choosing <strong>Auto Dual-Key</strong> doubles free quota to 1,000 req/month and enables live checks every ~10 min during commute windows.</p>
+          </div>
+
+          <div class="field">
+            <label for="railcoreKey">RailCore API Key <span id="railcoreKeyState" class="key-state"></span></label>
+            <input id="railcoreKey" type="password" placeholder="Paste new key (leave blank to keep existing)" autocomplete="off" />
+            <p class="hint">Free key at <strong>railcore.tech</strong> · <code>GET /v1/stations/{code}/live?window_hours=8</code>.</p>
+          </div>
+
+          <div class="field">
+            <label for="railradarKey">RailRadar API Key <span id="railradarKeyState" class="key-state"></span></label>
+            <input id="railradarKey" type="password" placeholder="Paste new key (leave blank to keep existing)" autocomplete="off" />
+            <p class="hint">Free key at <strong>railradar.in</strong> · <code>GET /v1/stations/{code}/live</code>.</p>
+          </div>
+
+          <div class="field">
+            <label for="cacheSeconds">Station Board Cache (seconds)</label>
+            <input id="cacheSeconds" type="number" min="15" max="900" step="15" />
+          </div>
+        </div>
+
+        <!-- Watcher & Rules Pane -->
+        <div id="paneRules" class="tab-pane">
+          <label class="toggle-row">
+            <input id="schedulerEnabled" type="checkbox" />
+            <span>Enable 24×7 automatic scheduler (IST)</span>
+          </label>
+          <label class="toggle-row">
+            <input id="watchEnabled" type="checkbox" />
+            <span>Watch continuously during commute windows &amp; notify immediately on any change</span>
+          </label>
+          <label class="toggle-row">
+            <input id="browserEnabled" type="checkbox" />
+            <span>Enable browser notifications</span>
+          </label>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="watchInterval">Watch Poll Interval (min)</label>
+              <input id="watchInterval" type="number" min="8" max="60" />
+              <p class="hint">20 min fits 1 free key (500/mo). 10 min fits 2 free keys (1,000/mo).</p>
+            </div>
+            <div class="field">
+              <label for="delayThreshold">Delay Change Alert Threshold (min)</label>
+              <input id="delayThreshold" type="number" min="5" max="60" />
+              <p class="hint">Sends immediate Hindi update if delay shifts by this much.</p>
+            </div>
+          </div>
+
+          <div class="form-section-title">Morning (DHN → GMO)</div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="morningUsual">Usual Train No.</label>
+              <input id="morningUsual" type="text" class="mono" />
+            </div>
+            <div class="field">
+              <label for="morningDeadline">Reach By (IST)</label>
+              <input id="morningDeadline" type="time" />
+            </div>
+            <div class="field">
+              <label for="morningCheck">Primary Alert Time</label>
+              <input id="morningCheck" type="time" />
+            </div>
+            <div class="field">
+              <label for="morningEarliest">Earliest Backup Departure</label>
+              <input id="morningEarliest" type="time" />
+            </div>
+            <div class="field">
+              <label for="morningWatchStart">Watch Start (IST)</label>
+              <input id="morningWatchStart" type="time" />
+            </div>
+            <div class="field">
+              <label for="morningWatchEnd">Watch End (IST)</label>
+              <input id="morningWatchEnd" type="time" />
+            </div>
+            <div class="field">
+              <label for="morningArrBuf">Arrival Buffer (min)</label>
+              <input id="morningArrBuf" type="number" min="0" max="60" />
+            </div>
+            <div class="field">
+              <label for="morningWalkBuf">Station Walk Buffer (min)</label>
+              <input id="morningWalkBuf" type="number" min="0" max="45" />
+            </div>
+            <div class="field">
+              <label for="morningMaxDelay">Max Usual Delay (min)</label>
+              <input id="morningMaxDelay" type="number" min="5" max="180" />
+            </div>
+          </div>
+
+          <div class="form-section-title">Return (GMO → DHN)</div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="afternoonUsual">Usual Train No.</label>
+              <input id="afternoonUsual" type="text" class="mono" />
+            </div>
+            <div class="field">
+              <label for="afternoonEarliest">Shift Ends / Earliest Dep</label>
+              <input id="afternoonEarliest" type="time" />
+            </div>
+            <div class="field">
+              <label for="afternoonCheck">Primary Alert Time</label>
+              <input id="afternoonCheck" type="time" />
+            </div>
+            <div class="field">
+              <label for="afternoonMaxDelay">Max Usual Delay (min)</label>
+              <input id="afternoonMaxDelay" type="number" min="5" max="180" />
+            </div>
+            <div class="field">
+              <label for="afternoonWatchStart">Watch Start (IST)</label>
+              <input id="afternoonWatchStart" type="time" />
+            </div>
+            <div class="field">
+              <label for="afternoonWatchEnd">Watch End (IST)</label>
+              <input id="afternoonWatchEnd" type="time" />
+            </div>
+            <div class="field">
+              <label for="afternoonWalkBuf">Walk Buffer (min)</label>
+              <input id="afternoonWalkBuf" type="number" min="0" max="45" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Train List Pane -->
+        <div id="paneTrains" class="tab-pane">
+          <div class="trains-toolbar">
+            <p class="hint">Toggle trains on/off or add custom trains with Hindi names.</p>
+            <button id="resetTrainsBtn" type="button" class="btn btn-secondary btn-sm">Reset Defaults</button>
+          </div>
+          <div id="trainsEditor"></div>
+          <div class="add-train-box">
+            <div class="form-section-title">Add Train</div>
+            <div class="field-grid add-grid">
+              <select id="addTrainLeg">
+                <option value="morning">Morning (DHN → GMO)</option>
+                <option value="afternoon">Return (GMO → DHN)</option>
+              </select>
+              <input id="addTrainNum" type="text" placeholder="Train No. (12321)" class="mono" />
+              <input id="addTrainName" type="text" placeholder="English name" />
+              <input id="addTrainHindi" type="text" placeholder="हिन्दी नाम (optional)" />
+              <input id="addTrainDep" type="time" title="Scheduled departure" />
+              <input id="addTrainArr" type="time" title="Scheduled arrival" />
+            </div>
+            <div style="margin-top:8px;">
+              <button id="addTrainBtn" type="button" class="btn btn-secondary btn-sm">Add Train</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- WhatsApp Pane -->
+        <div id="paneWhatsapp" class="tab-pane">
+          <div class="banner banner-info">
+            <strong>Single chat guarantee:</strong> Every daily alert and live change update comes from the same WhatsApp sender number, so all messages stay inside <strong>one single continuous chat</strong> for each recipient — never separate chats per day.
+          </div>
+
+          <div class="field">
+            <label for="waMode">WhatsApp Provider</label>
+            <select id="waMode">
+              <option value="disabled">Disabled (browser alerts only)</option>
+              <option value="greenapi">Green API Developer Plan (free, up to 3 chats — recommended)</option>
+              <option value="callmebot">CallMeBot (free shared bot — often full)</option>
+              <option value="meta">Meta WhatsApp Cloud API (official business sender)</option>
+            </select>
+          </div>
+
+          <div id="waGreenApiFields" class="wa-fields hidden">
+            <div class="form-section-title">Green API Credentials (Free Developer Plan)</div>
+            <div class="field-grid">
+              <div class="field">
+                <label for="greenApiUrl">API URL</label>
+                <input id="greenApiUrl" type="text" placeholder="https://7105.api.greenapi.com" class="mono" />
+              </div>
+              <div class="field">
+                <label for="greenIdInstance">Instance ID (idInstance)</label>
+                <input id="greenIdInstance" type="text" placeholder="7105123456" class="mono" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="greenApiToken">API Token (apiTokenInstance) <span id="greenTokenState" class="key-state"></span></label>
+              <input id="greenApiToken" type="password" placeholder="Paste apiTokenInstance" autocomplete="off" />
+            </div>
+            <p class="hint">Free setup at <strong>green-api.com</strong>: create a free <strong>Developer</strong> instance (allows up to 3 chats — enough for you + your father!), scan the QR code once from WhatsApp → Linked Devices, then copy <code>apiUrl</code>, <code>idInstance</code>, and <code>apiTokenInstance</code> here. Tip: you can enter your own phone number (<code>91XXXXXXXXXX</code>) to receive alerts in your single chat.</p>
+          </div>
+
+          <div id="waRecipientsSection" class="wa-fields hidden">
+            <div class="form-section-title">Recipients (start with only your number; add your father later)</div>
+            <div id="waRecipientsList"></div>
+            <div class="field-grid add-wa-grid">
+              <input id="newWaLabel" type="text" placeholder="Label (e.g. Me / Father)" />
+              <input id="newWaPhone" type="text" placeholder="+91XXXXXXXXXX" class="mono" />
+              <input id="newWaCmbKey" type="password" placeholder="CallMeBot API key" autocomplete="off" />
+            </div>
+            <div style="margin-top:8px;">
+              <button id="addWaRecipientBtn" type="button" class="btn btn-secondary btn-sm">Add Recipient</button>
+            </div>
+            <p class="hint" id="waCmbHint">
+              CallMeBot setup (per person, 2 min): save the CallMeBot WhatsApp bot number on that phone, send its activation text, and paste the API key returned. Add your father's number &amp; key later whenever you want!
+            </p>
+          </div>
+
+          <div id="waMetaFields" class="wa-fields hidden">
+            <div class="form-section-title">Meta Cloud API Credentials</div>
+            <div class="field-grid">
+              <div class="field">
+                <label for="metaPhoneId">Phone Number ID</label>
+                <input id="metaPhoneId" type="text" class="mono" />
+              </div>
+              <div class="field">
+                <label for="metaTemplate">Approved Template Name (optional)</label>
+                <input id="metaTemplate" type="text" placeholder="rail_alert_hi" class="mono" />
+              </div>
+              <div class="field">
+                <label for="metaLang">Template Language</label>
+                <input id="metaLang" type="text" value="hi" class="mono" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="metaToken">Permanent Access Token <span id="metaTokenState" class="key-state"></span></label>
+              <input id="metaToken" type="password" placeholder="Paste token" autocomplete="off" />
+            </div>
+            <p class="hint">Meta Cloud API offers 1,000 free service messages/month inside a 24h user-initiated window. For proactive outbound alerts outside 24h, attach an approved Hindi utility template (note: Meta bills utility templates per message).</p>
+          </div>
+
+          <div class="wa-test-row">
+            <button id="testWaBtn" type="button" class="btn btn-secondary btn-sm">Send Test Hindi WhatsApp</button>
+            <span id="waTestResult" class="hint"></span>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <span id="saveMsg" class="save-msg"></span>
+          <button type="button" id="cancelSettingsBtn" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Live In-Page Notification Toast -->
+  <div id="toastStack" class="toast-stack" aria-live="assertive"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
