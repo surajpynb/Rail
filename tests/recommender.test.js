@@ -25,9 +25,11 @@ test('morning normal day recommends usual 63541 strictly in Hindi', () => {
   assert.equal(rec.recommended.number, '63541');
   assert.equal(rec.switchedFromUsual, false);
   assert.equal(rec.severity, 'ok');
-  assert.equal(rec.notification.title, '63541 आसनसोल–गोमोह मेमू पकड़ें');
+  assert.equal(rec.notification.title, '63541 आसनसोल–गोमोह मेमू पकड़ें (PF 3)');
   assert.match(rec.notification.body, /धनबाद से 06:28 बजे/);
+  assert.match(rec.notification.body, /PF 3/);
   assert.doesNotMatch(rec.notification.body, /कारण:/);
+  assert.doesNotMatch(rec.notification.body, /63541 अभी:/);
 });
 
 test('morning minor delay (+25m) still keeps usual 63541 in Hindi', () => {
@@ -44,9 +46,11 @@ test('morning major delay (+65m) switches from 63541 to 13305 with Hindi reason'
   assert.equal(rec.recommended.number, '13305');
   assert.equal(rec.switchedFromUsual, true);
   assert.equal(rec.severity, 'switch');
-  assert.equal(rec.notification.title, '63541 के बजाय 13305 पकड़ें');
+  assert.equal(rec.notification.title, '63541 के बजाय 13305 पकड़ें (PF 2)');
   assert.match(rec.notification.body, /कारण:/);
   assert.match(rec.notification.body, /65 मिनट लेट/);
+  assert.match(rec.notification.body, /PF 2/);
+  assert.match(rec.notification.body, /63541 अभी: धनबाद से ~07:33 बजे चलेगी \(65 मि\. लेट\)/);
 });
 
 test('morning cancelled 63541 switches to 13305 and says रद्द in Hindi', () => {
@@ -73,15 +77,58 @@ test('afternoon normal day recommends usual 13504 cleanly in Hindi', () => {
   const rec = evalAt('afternoon', 'normal');
   assert.equal(rec.recommended.number, '13504');
   assert.equal(rec.switchedFromUsual, false);
-  assert.equal(rec.notification.title, '13504 हटिया–बर्धमान मेमू एक्सप्रेस पकड़ें');
+  assert.equal(rec.notification.title, '13504 हटिया–बर्धमान मेमू एक्सप्रेस पकड़ें (PF 2)');
 });
 
 test('afternoon 13504 delayed +90m switches to faster 53328 in Hindi', () => {
   const rec = evalAt('afternoon', 'afternoon_major_delay');
   assert.equal(rec.recommended.number, '53328');
   assert.equal(rec.switchedFromUsual, true);
-  assert.equal(rec.notification.title, '13504 के बजाय 53328 पकड़ें');
+  assert.equal(rec.notification.title, '13504 के बजाय 53328 पकड़ें (PF 4)');
   assert.match(rec.notification.body, /पहले/);
+  assert.match(rec.notification.body, /13504 अभी:/);
+});
+
+test('switched alert reports the usual train live location when provider supplies it', () => {
+  const settings = createDefaultSettings();
+  const board = buildDemoBoard('morning', settings.trains, 'morning_major_delay');
+  board.trainsByNumber['63541'] = {
+    ...board.trainsByNumber['63541'],
+    rawStatus: 'ON_ROUTE',
+    liveType: 'on-route',
+    currentStationCode: 'DHN',
+    departedCurrentStation: true,
+  };
+  const rec = recommendTrain({
+    legId: 'morning',
+    trains: settings.trains.morning,
+    board,
+    settings,
+    evalTime: { ...resolveEvaluationTime('morning', { scenarioId: 'morning_major_delay' }), dayName: 'Tue' },
+  });
+  assert.equal(rec.switchedFromUsual, true);
+  assert.match(rec.usualLocationHindi, /अभी धनबाद से आगे निकल चुकी है/);
+  assert.match(rec.notification.body, /63541 अभी: अभी धनबाद से आगे निकल चुकी है/);
+});
+
+test('switched alert reports usual train not started from its origin', () => {
+  const settings = createDefaultSettings();
+  const board = buildDemoBoard('morning', settings.trains, 'morning_major_delay');
+  board.trainsByNumber['63541'] = {
+    ...board.trainsByNumber['63541'],
+    rawStatus: 'NOT_STARTED',
+    liveType: 'not-started',
+    currentStationCode: 'ASN',
+    departedCurrentStation: false,
+  };
+  const rec = recommendTrain({
+    legId: 'morning',
+    trains: settings.trains.morning,
+    board,
+    settings,
+    evalTime: { ...resolveEvaluationTime('morning', { scenarioId: 'morning_major_delay' }), dayName: 'Tue' },
+  });
+  assert.match(rec.usualLocationHindi, /आसनसोल में खड़ी है, अभी नहीं चली/);
 });
 
 test('detectScheduleChange catches platform change, delay shift, and train switch immediately', () => {

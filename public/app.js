@@ -244,7 +244,7 @@ function render() {
 
   el('heroTitle').textContent = legData.notification.title;
   const bodyWithoutReason = legData.reason
-    ? legData.notification.body.replace(/।\s*(कारण|सूचना):.*$/, '')
+    ? legData.notification.body.replace(/।\s*(कारण|सूचना):[^\n]*/g, '')
     : legData.notification.body;
   el('heroBody').textContent = bodyWithoutReason;
 

@@ -11,14 +11,16 @@ import {
   buildNewsTestAlert,
   evaluateHeadline,
   evaluateNewsItem,
+  getTravelWindows,
   headlineTokens,
   isDuplicateEvent,
+  isWithinTravelWindow,
   parseBingNewsRss,
   parseGoogleNewsRss,
   tokenSimilarity,
 } from '../src/news.js';
 
-const NOW = new Date('2026-12-25T12:00:00+05:30');
+const NOW = new Date('2026-12-25T06:00:00+05:30');
 
 function xmlEscape(value) {
   return String(value)
@@ -102,6 +104,8 @@ const NEGATIVE_HEADLINES = [
   'धनबाद-गोमो रूट पर ट्रेनें लेट, यात्री परेशान',
   'Dhanbad-Gomoh route trains delayed due to fog',
   '23 दिसंबर: 16 ट्रेनें रद्द, 8 का मार्ग बदलेगा. रेल ब्लॉक',
+  'धनबाद में रेलवे कर्मचारियों की छुट्टियां रद्द, स्टेशनों पर असर नहीं',
+  'धनबाद रेलवे भर्ती परीक्षा रद्द, नई तारीख जल्द',
 ];
 
 test('headline filter accepts only critical Hindi DHN-GMO route news', () => {
@@ -347,6 +351,98 @@ test('RouteNewsWatcher seeds silently, then alerts only fresh critical non-dupli
     assert.equal(status.enabled, true);
     assert.equal(status.initialized, true);
     assert.equal(status.totalAlerts, 1);
+    assert.equal(status.inTravelWindow, true);
+    assert.deepEqual(status.travelWindows, ['04:45–07:30', '13:30–16:45']);
+    assert.equal(status.pendingCount, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('RouteNewsWatcher gates delivery to travel windows and drains pending stories near travel time', async () => {
+  const h = makeWatcherHarness();
+  try {
+    const noon = new Date('2026-12-25T12:00:00+05:30');
+    const storyA = 'आसनसोल मेगा ब्लॉक से धनबाद की कई ट्रेनें रद, पूर्वा एक्सप्रेस का मार्ग बदला; देखें पूरी सूची';
+    const storyB = 'धनबाद-गोमो रूट पर पटरी क्षतिग्रस्त, कई ट्रेनें रद्द';
+    const storyC = 'गोमो स्टेशन के पास ट्रेन में लगी आग, यात्री सुरक्षित';
+    const rssItem = (title, guid, when) => ({
+      title,
+      source: 'Jagran',
+      guid,
+      pubDate: when.toUTCString(),
+      link: `https://news.google.com/rss/articles/${guid}`,
+    });
+
+    // Defaults and helper agree on commute watch windows.
+    assert.deepEqual(getTravelWindows({}), [
+      { legId: 'morning', start: '04:45', end: '07:30' },
+      { legId: 'afternoon', start: '13:30', end: '16:45' },
+    ]);
+    assert.equal(isWithinTravelWindow(noon, {}), false);
+    assert.equal(isWithinTravelWindow(NOW, {}), true);
+    assert.equal(isWithinTravelWindow(new Date('2026-12-25T00:30:00+05:30'), {}), false);
+    assert.equal(isWithinTravelWindow(new Date('2026-12-25T13:35:00+05:30'), {}), true);
+
+    // Initial seed at noon initializes silently.
+    h.controller.rssXml = makeRss([
+      rssItem(storyA, 'T-A', new Date(noon.getTime() - 60 * 60 * 1000)),
+    ]);
+    const seed = await h.watcher.tick({ now: noon, force: true });
+    assert.equal(seed.seeded, true);
+    assert.equal(seed.seededCount, 1);
+    assert.equal(h.watcher.getStatus(noon).inTravelWindow, false);
+    assert.equal(h.controller.telegramCalls.length, 0);
+
+    // Fresh story arrives at 12:05; 12:16 poll is outside travel window -> pending, no Telegram.
+    h.controller.rssXml = makeRss([
+      rssItem(storyA, 'T-A', new Date(noon.getTime() - 60 * 60 * 1000)),
+      rssItem(storyB, 'T-B', new Date(noon.getTime() + 5 * 60 * 1000)),
+    ]);
+    const outside = await h.watcher.tick({
+      now: new Date('2026-12-25T12:16:00+05:30'),
+      force: true,
+    });
+    assert.equal(outside.skipped, 'outside_travel_window');
+    assert.equal(outside.dispatched.length, 0);
+    assert.equal(outside.pendingCount, 1);
+    assert.equal(h.controller.telegramCalls.length, 0);
+    assert.equal(h.watcher.getStatus(new Date('2026-12-25T12:16:00+05:30')).pendingCount, 1);
+
+    // 13:35 afternoon window opens -> pending story B alerts to both chats.
+    const afternoon = await h.watcher.tick({
+      now: new Date('2026-12-25T13:35:00+05:30'),
+      force: true,
+    });
+    assert.equal(afternoon.skipped, null);
+    assert.equal(afternoon.dispatched.length, 1);
+    assert.match(afternoon.dispatched[0].title, new RegExp(storyB));
+    assert.equal(h.controller.telegramCalls.length, 2);
+    assert.equal(h.watcher.getStatus(new Date('2026-12-25T13:35:00+05:30')).pendingCount, 0);
+
+    // Story close to midnight stays pending (never wakes the phone at midnight)...
+    h.controller.rssXml = makeRss([
+      rssItem(storyB, 'T-B', new Date(noon.getTime() + 5 * 60 * 1000)),
+      rssItem(storyC, 'T-C', new Date('2026-12-25T23:50:00+05:30')),
+    ]);
+    const midnight = await h.watcher.tick({
+      now: new Date('2026-12-26T00:10:00+05:30'),
+      force: true,
+    });
+    assert.equal(midnight.skipped, 'outside_travel_window');
+    assert.equal(midnight.dispatched.length, 0);
+    assert.equal(midnight.pendingCount, 1);
+    assert.equal(h.controller.telegramCalls.length, 2);
+
+    // ...and drains at the next morning travel window while still fresh.
+    const nextMorning = await h.watcher.tick({
+      now: new Date('2026-12-26T04:50:00+05:30'),
+      force: true,
+    });
+    assert.equal(nextMorning.dispatched.length, 1);
+    assert.match(nextMorning.dispatched[0].title, new RegExp(storyC));
+    assert.equal(h.controller.telegramCalls.length, 4);
+    assert.equal(h.watcher.getStatus(new Date('2026-12-26T04:50:00+05:30')).pendingCount, 0);
   } finally {
     h.cleanup();
   }

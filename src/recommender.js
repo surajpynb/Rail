@@ -6,6 +6,43 @@ import {
 } from './time.js';
 import { LEGS_META } from './trains.js';
 
+const STATION_HINDI = {
+  DHN: 'धनबाद',
+  GMO: 'गोमोह',
+  GOMOH: 'गोमोह',
+  ASN: 'आसनसोल',
+  HWH: 'हावड़ा',
+  HTE: 'हटिया',
+  RNC: 'राँची',
+  MURI: 'मुरी',
+  BWN: 'बर्धमान',
+  BDC: 'बर्धमान',
+  PNBE: 'पटना',
+  GAYA: 'गया',
+  KGP: 'खड़गपुर',
+  TATA: 'टाटानगर',
+  SDAH: 'सियालदह',
+  NDLS: 'नई दिल्ली',
+  BBS: 'भुवनेश्वर',
+  PURI: 'पुरी',
+  CRJ: 'चित्तरंजन',
+  JSME: 'जसीडीह',
+  MDP: 'मधुपुर',
+  VDS: 'विद्यासागर',
+};
+
+function getStationHindiName(code) {
+  const key = String(code || '').trim().toUpperCase();
+  return STATION_HINDI[key] || key;
+}
+
+function getOriginHindiName(train) {
+  const name = String(train?.hindiName || train?.name || '').trim();
+  if (!name) return '';
+  const first = name.split(/[–—-]/)[0].trim();
+  return first || '';
+}
+
 function getDuration(train) {
   if (Number.isFinite(Number(train.durationMinutes)) && Number(train.durationMinutes) > 0) {
     return Number(train.durationMinutes);
@@ -104,6 +141,10 @@ function buildTrainEvaluation(train, liveEntry, nowMinutes, dayName, legConfig, 
     name: train.name,
     hindiName: getHindiTrainName(train),
     type: train.type,
+    rawStatus: liveEntry?.rawStatus ?? null,
+    liveType: liveEntry?.liveType ?? null,
+    currentStationCode: liveEntry?.currentStationCode ?? null,
+    departedCurrentStation: liveEntry?.departedCurrentStation ?? null,
     scheduledDeparture: train.scheduledDeparture,
     scheduledArrival: train.scheduledArrival,
     durationMinutes: durationMin,
@@ -160,14 +201,81 @@ function buildUsualProblemReasonHindi(usualEval, legId, legConfig) {
   return `${num} अभी उपलब्ध नहीं है`;
 }
 
-function formatHindiTiming(meta, chosen) {
-  const pfPart = chosen.platform ? ` (PF ${chosen.platform})` : '';
-  const delayPart =
-    chosen.delayMinutes > 0 ? ` (+${chosen.delayMinutes} मि. लेट)` : '';
-  return `${meta.fromHindi} से ${chosen.estimatedDeparture} बजे${delayPart}${pfPart} · ${meta.toHindi} ~${chosen.estimatedArrival} बजे`;
+function formatPlatformText(chosen) {
+  return chosen.platform ? `PF ${chosen.platform}` : 'PF अभी घोषित नहीं';
 }
 
-function formatHindiNotification({ meta, chosen, usualNumber, switchedFromUsual, severity, reason }) {
+function formatHindiTiming(meta, chosen) {
+  const pfPart = formatPlatformText(chosen);
+  const delayPart =
+    chosen.delayMinutes > 0 ? ` (+${chosen.delayMinutes} मि. लेट)` : '';
+  return `${meta.fromHindi} से ${chosen.estimatedDeparture} बजे${delayPart} · ${pfPart} · ${meta.toHindi} ~${chosen.estimatedArrival} बजे`;
+}
+
+function platformTitleSuffix(chosen) {
+  return chosen?.platform ? ` (PF ${chosen.platform})` : '';
+}
+
+function formatUsualLocationHindi(usualEval, meta) {
+  if (!usualEval) return 'समय-सारणी में उपलब्ध नहीं है';
+  if (usualEval.status === 'cancelled') return 'आज रद्द है';
+  if (usualEval.status === 'diverted') return 'आज दूसरे मार्ग से चलाई जा रही है';
+  if (!usualEval.runsToday) return 'आज नहीं चलती';
+
+  const delayPart = usualEval.delayMinutes > 0 ? ` (${usualEval.delayMinutes} मि. लेट)` : '';
+  const liveType = String(usualEval.liveType || '').toLowerCase();
+  const rawStatus = String(usualEval.rawStatus || '').toUpperCase();
+  const notStarted =
+    liveType === 'not-started' ||
+    liveType === 'not_started' ||
+    rawStatus === 'NOT_STARTED';
+  const stationCode = String(usualEval.currentStationCode || '').trim().toUpperCase();
+  const station = stationCode ? getStationHindiName(stationCode) : '';
+
+  if (station) {
+    if (notStarted) {
+      return `${station} में खड़ी है, अभी नहीं चली${delayPart}`;
+    }
+    if (usualEval.departedCurrentStation) {
+      return `अभी ${station} से आगे निकल चुकी है${delayPart}`;
+    }
+    return `अभी ${station} स्टेशन पर है${delayPart}`;
+  }
+
+  if (notStarted) {
+    const origin = getOriginHindiName(usualEval);
+    return origin ? `${origin} से अभी नहीं चली है${delayPart}` : `अभी नहीं चली है${delayPart}`;
+  }
+  if (usualEval.status === 'departed' || usualEval.minutesUntilDeparture < 0) {
+    return `${meta.fromHindi} से निकल चुकी है${delayPart}`;
+  }
+  if (liveType === 'at-station' || liveType === 'at_station') {
+    return `${meta.fromHindi} स्टेशन पर है${delayPart}`;
+  }
+  if (liveType === 'upcoming') {
+    return `रास्ते में है, ${meta.fromHindi} ~${usualEval.estimatedDeparture} बजे${delayPart}`;
+  }
+  if (liveType === 'running' || liveType === 'on_route' || liveType === 'on-route') {
+    return `रास्ते में है, ${meta.fromHindi} ~${usualEval.estimatedDeparture} बजे${delayPart}`;
+  }
+  if (liveType === 'scheduled') {
+    return `${meta.fromHindi} से ${usualEval.estimatedDeparture} बजे चलेगी${delayPart}`;
+  }
+  if (usualEval.delayMinutes > 0) {
+    return `${meta.fromHindi} से ~${usualEval.estimatedDeparture} बजे चलेगी${delayPart}`;
+  }
+  return `${meta.fromHindi} से ${usualEval.estimatedDeparture} बजे चलेगी`;
+}
+
+function formatHindiNotification({
+  meta,
+  chosen,
+  usualNumber,
+  usualLocationHindi,
+  switchedFromUsual,
+  severity,
+  reason,
+}) {
   if (!chosen) {
     return {
       title: `कोई ट्रेन उपलब्ध नहीं (${meta.fromHindi} → ${meta.toHindi})`,
@@ -176,24 +284,32 @@ function formatHindiNotification({ meta, chosen, usualNumber, switchedFromUsual,
   }
 
   const timing = formatHindiTiming(meta, chosen);
+  const pfSuffix = platformTitleSuffix(chosen);
+  const usualLine =
+    switchedFromUsual &&
+    usualNumber &&
+    usualLocationHindi &&
+    !String(reason || '').includes(usualLocationHindi)
+      ? `\n${usualNumber} अभी: ${usualLocationHindi}।`
+      : '';
 
   if (!switchedFromUsual && severity === 'ok') {
-    // Strictly clean: ONLY which train to board + time / PF / ETA (in Hindi)
+    // Normal day: only which train, from which platform, and when.
     return {
-      title: `${chosen.number} ${chosen.hindiName} पकड़ें`,
+      title: `${chosen.number} ${chosen.hindiName} पकड़ें${pfSuffix}`,
       body: timing,
     };
   }
 
   if (switchedFromUsual) {
     return {
-      title: `${usualNumber} के बजाय ${chosen.number} पकड़ें`,
-      body: `${chosen.hindiName} · ${timing}। कारण: ${reason}।`,
+      title: `${usualNumber} के बजाय ${chosen.number} पकड़ें${pfSuffix}`,
+      body: `${chosen.hindiName} · ${timing}।\nकारण: ${reason}।${usualLine}`,
     };
   }
 
   return {
-    title: `${chosen.number} ${chosen.hindiName} पकड़ें (लेट)`,
+    title: `${chosen.number} ${chosen.hindiName} पकड़ें (लेट${chosen.platform ? `, PF ${chosen.platform}` : ''})`,
     body: `${timing}। सूचना: ${reason}।`,
   };
 }
@@ -327,10 +443,12 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
     }
   }
 
+  const usualLocationHindi = usualEval ? formatUsualLocationHindi(usualEval, meta) : null;
   const notification = formatHindiNotification({
     meta,
     chosen,
     usualNumber,
+    usualLocationHindi,
     switchedFromUsual,
     severity,
     reason,
@@ -361,6 +479,7 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
     usualStatus: usualEval?.status || 'unknown',
     usualDelayMinutes: usualEval?.delayMinutes ?? 0,
     usualPlatform: usualEval?.platform || null,
+    usualLocationHindi: usualLocationHindi || null,
   };
 
   return {
@@ -374,6 +493,7 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
     fallbackReason: board?.fallbackReason || null,
     fetchedAt: board?.fetchedAt || new Date().toISOString(),
     usualTrainNumber: usualNumber,
+    usualLocationHindi,
     switchedFromUsual,
     severity,
     reason,
@@ -418,11 +538,18 @@ export function detectScheduleChange(previousSnapshot, recommendation, { delayTh
       (previousSnapshot.recommendedNumber
         ? `${previousSnapshot.recommendedNumber} के समय या स्थिति में बदलाव हुआ है`
         : 'ताज़ा लाइव स्थिति के अनुसार');
+    const usualLine =
+      recommendation.switchedFromUsual &&
+      recommendation.usualTrainNumber &&
+      recommendation.usualLocationHindi &&
+      !String(reasonText).includes(recommendation.usualLocationHindi)
+        ? `\n${recommendation.usualTrainNumber} अभी: ${recommendation.usualLocationHindi}।`
+        : '';
     return {
       changeType: 'train_switched',
       severity: 'switch',
-      title: `तुरंत अपडेट: अब ${prevNum} के बजाय ${chosen.number} पकड़ें`,
-      body: `${chosen.hindiName} · ${timing}। कारण: ${reasonText}।`,
+      title: `तुरंत अपडेट: अब ${prevNum} के बजाय ${chosen.number} पकड़ें${platformTitleSuffix(chosen)}`,
+      body: `${chosen.hindiName} · ${timing}।\nकारण: ${reasonText}।${usualLine}`,
     };
   }
 

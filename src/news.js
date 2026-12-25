@@ -1,12 +1,41 @@
 import crypto from 'node:crypto';
-import { getIstParts } from './time.js';
+import { getIstParts, parseTimeToMinutes } from './time.js';
 
 /**
  * Free, zero-dependency critical route-news watcher for DHN <-> GMO.
  * Source: Google News RSS (Hindi edition). No API key, no AI, no translation.
  * Only fresh Hindi headlines that are route-relevant AND describe a serious
- * rail disruption/damage/accident are alerted.
+ * rail disruption/damage/accident are alerted, and only near travel time
+ * (the configured morning/afternoon commute watch windows in IST).
  */
+
+const DEFAULT_TRAVEL_WINDOWS = {
+  morning: { start: '04:45', end: '07:30' },
+  afternoon: { start: '13:30', end: '16:45' },
+};
+
+export function getTravelWindows(settings = {}) {
+  return ['morning', 'afternoon'].map((legId) => {
+    const leg = settings?.legs?.[legId] || {};
+    const defaults = DEFAULT_TRAVEL_WINDOWS[legId];
+    return {
+      legId,
+      start: leg.watchStart || defaults.start,
+      end: leg.watchEnd || defaults.end,
+    };
+  });
+}
+
+export function isWithinTravelWindow(now = new Date(), settings = {}) {
+  const minutes = getIstParts(now).minutesOfDay;
+  return getTravelWindows(settings).some(({ start, end }) => {
+    const startMin = parseTimeToMinutes(start);
+    const endMin = parseTimeToMinutes(end);
+    if (startMin === null || endMin === null) return false;
+    if (startMin <= endMin) return minutes >= startMin && minutes <= endMin;
+    return minutes >= startMin || minutes <= endMin;
+  });
+}
 
 const B = '(?<![\\p{L}\\p{M}])';
 const E = '(?![\\p{L}\\p{M}])';
@@ -135,6 +164,8 @@ const NOISE_RULES = [
   /(?:ट्रैक|पटरी) (?:पर|से)[^।\n]{0,30}(?:शव|लाश)/iu,
   /(?:शव|लाश)[^।\n]{0,25}(?:ट्रैक|पटरी)/iu,
   /आत्महत्या/iu,
+  /(?:छुट्टी|छुट्टियां|छुट्टियाँ|अवकाश|परीक्षा|परीक्षाएं|परीक्षाओं|भर्ती|नियुक्ति|टिकट|बुकिंग|उड़ान|फ्लाइट)[^।\n]{0,20}(?:रद्द|रद|निरस्त|कैंसिल|कैंसल)/iu,
+  /(?:रद्द|रद|निरस्त|कैंसिल|कैंसल)[^।\n]{0,20}(?:छुट्टी|छुट्टियां|छुट्टियाँ|अवकाश|परीक्षा|परीक्षाएं|परीक्षाओं|भर्ती|नियुक्ति|टिकट|बुकिंग|उड़ान|फ्लाइट)/iu,
 ];
 
 export function normalizeTitle(text) {
@@ -444,6 +475,7 @@ export class RouteNewsWatcher {
     if (!Array.isArray(ns.recentEvents)) ns.recentEvents = [];
     if (!Array.isArray(ns.lastWarnings)) ns.lastWarnings = [];
     if (typeof ns.initialized !== 'boolean') ns.initialized = false;
+    if (!Number.isFinite(Number(ns.pendingCount))) ns.pendingCount = 0;
     return ns;
   }
 
@@ -628,6 +660,7 @@ export class RouteNewsWatcher {
         ns.initialized = true;
         ns.seededAt = now.toISOString();
         ns.seededCount = seededCount;
+        ns.pendingCount = 0;
         ns.lastSuccessAt = now.toISOString();
         this._prune(ns, nowMs);
         this.store.saveState();
@@ -635,13 +668,33 @@ export class RouteNewsWatcher {
         return { skipped: null, seeded: true, seededCount, dispatched: [], errors: feed.errors };
       }
 
+      // Never ping the phone at midnight/outside commute windows. Keep unseen
+      // fresh stories pending (not marked seen) so they can alert when the next
+      // configured travel window opens if still fresh.
+      if (!isWithinTravelWindow(now, settings)) {
+        ns.pendingCount = candidates.length;
+        ns.initialized = true;
+        ns.lastSuccessAt = now.toISOString();
+        this._prune(ns, nowMs);
+        this.store.saveState();
+        return {
+          skipped: 'outside_travel_window',
+          seeded: false,
+          dispatched: [],
+          pendingCount: candidates.length,
+          errors: feed.errors,
+        };
+      }
+
       const maxAlerts = Math.max(1, Math.min(5, Number(settings.newsWatch?.maxAlertsPerPoll || 3)));
       const dispatched = [];
+      let processed = 0;
       for (const { item, verdict } of candidates) {
         if (dispatched.length >= maxAlerts) break;
         const tokens = headlineTokens(item.title);
         if (isDuplicateEvent(tokens, ns.recentEvents, nowMs)) {
           this._markSeen(ns, item, now);
+          processed += 1;
           continue;
         }
         const alert = buildHindiNewsAlert(item, verdict);
@@ -654,8 +707,10 @@ export class RouteNewsWatcher {
         ns.totalAlerts = Number(ns.totalAlerts || 0) + 1;
         ns.lastAlertAt = now.toISOString();
         dispatched.push(entry);
+        processed += 1;
         this.logger.log(`[news] critical route alert: ${item.title}`);
       }
+      ns.pendingCount = Math.max(0, candidates.length - processed);
       ns.initialized = true;
       ns.lastSuccessAt = now.toISOString();
       this._prune(ns, nowMs);
@@ -678,6 +733,9 @@ export class RouteNewsWatcher {
       enabled: this.isEnabled(settings),
       pollIntervalMinutes: this.getPollIntervalMinutes(settings),
       initialized: Boolean(ns.initialized),
+      inTravelWindow: isWithinTravelWindow(now, settings),
+      travelWindows: getTravelWindows(settings).map((w) => `${w.start}–${w.end}`),
+      pendingCount: Number(ns.pendingCount || 0),
       lastAttemptAt: ns.lastAttemptAt || null,
       lastSuccessAt: ns.lastSuccessAt || null,
       lastAlertAt: ns.lastAlertAt || null,

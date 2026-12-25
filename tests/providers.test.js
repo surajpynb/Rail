@@ -26,7 +26,9 @@ test('normalizeRailCoreBoard parses running, delayed, and cancelled trains', () 
             departure_delay_minutes: 52,
             platform_number: '3',
             platform_basis: 'announced',
-            status: 'RUNNING',
+            status: 'ON_ROUTE',
+            current_station_code: 'DHN',
+            departed_current_station: true,
             cancellation: { status: 'NOT_CANCELLED', fully_cancelled: false },
             timing_basis: 'live',
             confidence: 'high',
@@ -54,6 +56,10 @@ test('normalizeRailCoreBoard parses running, delayed, and cancelled trains', () 
   assert.equal(board.trainsByNumber['63541'].estimatedDeparture, '07:20');
   assert.equal(board.trainsByNumber['63541'].departureDelayMinutes, 52);
   assert.equal(board.trainsByNumber['63541'].platform, '3');
+  assert.equal(board.trainsByNumber['63541'].status, 'running');
+  assert.equal(board.trainsByNumber['63541'].liveType, 'on-route');
+  assert.equal(board.trainsByNumber['63541'].currentStationCode, 'DHN');
+  assert.equal(board.trainsByNumber['63541'].departedCurrentStation, true);
   assert.equal(board.trainsByNumber['13305'].status, 'cancelled');
 });
 
@@ -82,6 +88,45 @@ test('normalizeRailRadarBoard parses live board fields accurately', () => {
   assert.equal(board.trainsByNumber['13504'].estimatedDeparture, '15:10');
   assert.equal(board.trainsByNumber['13504'].departureDelayMinutes, 40);
   assert.equal(board.trainsByNumber['13504'].platform, '2');
+  assert.equal(board.trainsByNumber['13504'].liveType, 'upcoming');
+});
+
+test('normalizeRailRadarBoard parses documented nested train/stop/live station board', () => {
+  const board = normalizeRailRadarBoard(
+    {
+      success: true,
+      data: {
+        station: { code: 'GMO', name: 'Gomoh Jn' },
+        trains: [
+          {
+            train: { number: '13504', name: 'Hatia-Barddhaman MEMU Express' },
+            stop: { departure: '14:30', platform: '2', isHalt: true },
+            live: {
+              type: 'departed',
+              expectedDepartureTime: '2026-12-25T15:10:00+05:30',
+              delayMinutes: 40,
+            },
+          },
+          {
+            train: { number: '63541', name: 'Asansol-Gomoh MEMU' },
+            stop: { departure: '06:28', platform: null, isHalt: true },
+            live: { type: 'cancelled', expectedDepartureTime: '2026-12-25T06:28:00+05:30', delayMinutes: 0 },
+          },
+        ],
+      },
+    },
+    'GMO'
+  );
+
+  const delayed = board.trainsByNumber['13504'];
+  assert.equal(delayed.trainName, 'Hatia-Barddhaman MEMU Express');
+  assert.equal(delayed.scheduledDeparture, '14:30');
+  assert.equal(delayed.estimatedDeparture, '15:10');
+  assert.equal(delayed.departureDelayMinutes, 40);
+  assert.equal(delayed.platform, '2');
+  assert.equal(delayed.status, 'departed');
+  assert.equal(delayed.liveType, 'departed');
+  assert.equal(board.trainsByNumber['63541'].status, 'cancelled');
 });
 
 test('StationBoardClient auto mode rotates between dual keys and fails over on error', async () => {
@@ -148,6 +193,56 @@ test('NotificationDispatcher sends Telegram alerts to configured chat IDs', asyn
 
     const disabled = await dispatcher.sendTelegram('test', { enabled: false, botToken: 'BOT-TOKEN', chatIds: ['1'] });
     assert.equal(disabled.sent, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('NotificationDispatcher uses direction-aware Telegram markers and keeps route-news corridor marker', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rail-marker-'));
+  try {
+    const store = new AppStore(tmpDir);
+    store.updateSettings({
+      notifications: {
+        browserEnabled: false,
+        whatsapp: { mode: 'disabled' },
+        telegram: { enabled: true, botToken: 'BOT-TOKEN', chatIds: ['111111'] },
+      },
+    });
+    const sentTexts = [];
+    const mockFetch = async (url, opts) => {
+      sentTexts.push(JSON.parse(opts.body).text);
+      return { ok: true, async text() { return '{"ok":true}'; } };
+    };
+    const dispatcher = new NotificationDispatcher({ store, fetchImpl: mockFetch });
+    const baseRecommendation = {
+      provider: 'demo',
+      severity: 'ok',
+      switchedFromUsual: false,
+      notification: { title: 'ट्रेन पकड़ें', body: 'धनबाद से 06:28 बजे · PF 3' },
+      signature: 'sig',
+      scenarioId: null,
+    };
+
+    const morning = await dispatcher.dispatch({
+      recommendation: { ...baseRecommendation, legId: 'morning' },
+      trigger: 'test',
+    });
+    const afternoon = await dispatcher.dispatch({
+      recommendation: { ...baseRecommendation, legId: 'afternoon' },
+      trigger: 'test',
+    });
+    const routeNews = await dispatcher.dispatchRouteNews(
+      { title: 'रूट अलर्ट: टेस्ट', body: 'खबर', severity: 'warning', source: 'Jagran' },
+      { trigger: 'test' }
+    );
+
+    assert.match(morning.telegramText, /^🚆 DHN-GMO\n/);
+    assert.match(afternoon.telegramText, /^🚆 GMO-DHN\n/);
+    assert.match(routeNews.telegramText, /^🚆 DHN-GMO\n/);
+    assert.match(sentTexts[0], /^🚆 DHN-GMO\n/);
+    assert.match(sentTexts[1], /^🚆 GMO-DHN\n/);
+    assert.match(sentTexts[2], /^🚆 DHN-GMO\n/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

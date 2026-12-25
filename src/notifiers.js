@@ -1,5 +1,15 @@
 import crypto from 'node:crypto';
 
+/**
+ * Direction-aware Telegram prefix used to filter/triage alerts on the phone.
+ * Train alerts follow the travel direction; route-news is bidirectional so it
+ * keeps the DHN-GMO corridor marker.
+ */
+export function getTelegramMarker(legId) {
+  if (legId === 'afternoon') return '🚆 GMO-DHN';
+  return '🚆 DHN-GMO';
+}
+
 function getActiveRecipients(waConfig) {
   const list = Array.isArray(waConfig?.recipients) ? waConfig.recipients : [];
   const enabled = list.filter((r) => r && r.enabled !== false && String(r.phone || '').trim());
@@ -316,7 +326,7 @@ export class NotificationDispatcher {
     const body = overrideNotification?.body || recommendation.notification.body;
     const whatsappText = `*${title}*\n${body}`;
     // Marker prefix makes it easy to filter these alerts in phone automation apps.
-    const telegramText = `🚆 DHN-GMO\n${title}\n${body}`;
+    const telegramText = `${getTelegramMarker(recommendation.legId)}\n${title}\n${body}`;
     const severity = overrideSeverity || recommendation.severity;
 
     const delivery = {
@@ -390,7 +400,7 @@ export class NotificationDispatcher {
     const title = alert.title;
     const body = alert.body;
     const whatsappText = `*${title}*\n${body}`;
-    const telegramText = `🚆 DHN-GMO\n${title}\n${body}`;
+    const telegramText = `${getTelegramMarker('route_news')}\n${title}\n${body}`;
     const severity = alert.severity || 'warning';
 
     const delivery = {

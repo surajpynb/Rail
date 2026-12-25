@@ -190,6 +190,7 @@ export function createDefaultNewsState() {
     lastError: null,
     lastWarnings: [],
     lastSources: null,
+    pendingCount: 0,
     totalAlerts: 0,
     seededAt: null,
     seededCount: 0,

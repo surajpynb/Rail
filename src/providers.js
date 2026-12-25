@@ -106,6 +106,12 @@ export function normalizeRailCoreBoard(payload, stationCode) {
             ? 'departed'
             : 'running',
       rawStatus: t.status || 'UNKNOWN',
+      liveType: rawStatus ? rawStatus.toLowerCase().replace(/_/g, '-') : null,
+      currentStationCode:
+        t.current_station_code !== undefined && t.current_station_code !== null
+          ? String(t.current_station_code).trim().toUpperCase() || null
+          : null,
+      departedCurrentStation: Boolean(t.departed_current_station),
       message: t.cancellation?.fully_cancelled
         ? t.cancellation?.message || 'Cancelled'
         : null,
@@ -129,26 +135,38 @@ export function normalizeRailRadarBoard(payload, stationCode) {
   }
   const byNumber = {};
   for (const t of trains) {
-    const num = String(t.trainNumber || '').trim();
+    // RailRadar's documented station-board shape nests fields under train/stop/live.
+    // Also keep supporting the older flat shape used by some deployments/tests.
+    const train = t.train && typeof t.train === 'object' ? t.train : {};
+    const stop = t.stop && typeof t.stop === 'object' ? t.stop : {};
+    const live = t.live && typeof t.live === 'object' ? t.live : {};
+    const num = String(train.number ?? t.trainNumber ?? '').trim();
     if (!num) continue;
-    const liveType = String(t.live?.type || '').toLowerCase();
-    const isCancelled = liveType === 'cancelled';
+    const rawTopStatus = String(t.status || '').toLowerCase();
+    const liveType = String(live.type ?? t.liveType ?? rawTopStatus ?? '').toLowerCase();
+    const isCancelled = liveType === 'cancelled' || rawTopStatus === 'cancelled';
     const isDeparted = liveType === 'departed' || Boolean(t.departedAt);
-    const isDiverted = liveType.includes('divert');
-    const delayMin = Number.isFinite(Number(t.departureDelayMinutes))
-      ? Math.round(Number(t.departureDelayMinutes))
+    const isDiverted = liveType.includes('divert') || rawTopStatus === 'diverted';
+    const rawDelay = live.delayMinutes ?? t.departureDelayMinutes;
+    const delayMin = Number.isFinite(Number(rawDelay))
+      ? Math.round(Number(rawDelay))
       : 0;
-    const schedDepMin = parseTimeToMinutes(t.scheduledDeparture);
-    const estDepMin = parseTimeToMinutes(t.expectedDeparture);
+    const schedDepMin = parseTimeToMinutes(stop.departure ?? t.scheduledDeparture);
+    const estDepMin = parseTimeToMinutes(live.expectedDepartureTime ?? t.expectedDeparture);
+    const rawPlatform = stop.platform ?? t.platform ?? null;
+    const platform =
+      rawPlatform !== null && rawPlatform !== undefined && String(rawPlatform).trim()
+        ? String(rawPlatform).trim()
+        : null;
 
     byNumber[num] = {
       trainNumber: num,
-      trainName: t.trainName || '',
+      trainName: train.name || t.trainName || '',
       scheduledDeparture: schedDepMin !== null ? formatMinutes(schedDepMin) : null,
       estimatedDeparture: estDepMin !== null ? formatMinutes(estDepMin) : null,
       departureDelayMinutes: delayMin,
-      platform: t.platform ? String(t.platform) : null,
-      platformBasis: t.platform ? 'reported' : null,
+      platform,
+      platformBasis: platform ? t.platformBasis || 'reported' : null,
       status: isCancelled
         ? 'cancelled'
         : isDiverted
@@ -157,9 +175,15 @@ export function normalizeRailRadarBoard(payload, stationCode) {
             ? 'departed'
             : 'running',
       rawStatus: liveType || 'scheduled',
-      message: isCancelled ? 'Reported cancelled on live board' : null,
-      timingBasis: liveType === 'scheduled' ? 'scheduled' : 'live',
-      confidence: liveType === 'scheduled' ? 'medium' : 'high',
+      liveType: liveType || null,
+      currentStationCode:
+        t.currentStationCode !== undefined && t.currentStationCode !== null
+          ? String(t.currentStationCode).trim().toUpperCase() || null
+          : null,
+      departedCurrentStation: Boolean(t.departedCurrentStation),
+      message: isCancelled ? t.message || 'Reported cancelled on live board' : t.message || null,
+      timingBasis: liveType === 'scheduled' || !liveType ? 'scheduled' : 'live',
+      confidence: liveType === 'scheduled' || !liveType ? 'medium' : 'high',
     };
   }
   return {
