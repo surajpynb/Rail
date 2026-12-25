@@ -398,11 +398,16 @@ function render() {
             ? `WhatsApp ✓ (${wa.sentCount}/${wa.totalCount})`
             : `WhatsApp err (${wa.reason || 'failed'})`;
         }
+        const tg = entry.delivery?.telegram;
+        const tgStatus = tg?.mode === 'telegram'
+          ? (tg.sent ? `Telegram ✓ (${tg.sentCount}/${tg.totalCount})` : `Telegram err (${tg.reason || 'failed'})`)
+          : '';
+        const channelMeta = [timeStr, entry.trigger, browserMark, waStatus, tgStatus].filter(Boolean).join(' · ');
         return `
           <li class="history-item sev-${escapeHtml(entry.severity || 'ok')}">
             <div class="history-head"><span>${escapeHtml(entry.title)}</span></div>
             <div>${escapeHtml(entry.body)}</div>
-            <div class="history-meta">${escapeHtml(timeStr)} · ${escapeHtml(entry.trigger)} · ${escapeHtml(browserMark)} · ${escapeHtml(waStatus)}</div>
+            <div class="history-meta">${escapeHtml(channelMeta)}</div>
           </li>
         `;
       })
@@ -511,6 +516,13 @@ function openSettings() {
   el('metaToken').value = '';
   el('metaTokenState').textContent = wa.meta.tokenConfigured ? 'Saved ✓' : '';
   el('waTestResult').textContent = '';
+
+  const tg = s.notifications.telegram || {};
+  el('telegramEnabled').checked = Boolean(tg.enabled);
+  el('telegramBotToken').value = '';
+  el('telegramTokenState').textContent = tg.botTokenConfigured ? 'Saved ✓' : '';
+  el('telegramChatIds').value = (tg.chatIds || []).join(', ');
+  el('telegramTestResult').textContent = '';
 
   state.editableRecipients = JSON.parse(JSON.stringify(wa.recipients || []));
   renderWaRecipients();
@@ -729,6 +741,11 @@ async function saveSettings(event) {
           token: el('metaToken').value.trim(),
         },
       },
+      telegram: {
+        enabled: el('telegramEnabled').checked,
+        botToken: el('telegramBotToken').value.trim(),
+        chatIds: el('telegramChatIds').value.split(',').map((id) => id.trim()).filter(Boolean),
+      },
     },
     trains: state.editableTrains,
   };
@@ -778,6 +795,20 @@ async function testWhatsApp() {
   }
 }
 
+async function testTelegram() {
+  const resultEl = el('telegramTestResult');
+  resultEl.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/notify/telegram-test', { method: 'POST' });
+    const data = await res.json();
+    resultEl.textContent = data.sent
+      ? `Sent (${data.sentCount}/${data.totalCount} chats)!`
+      : `Not sent: ${data.reason || 'Save Telegram settings first'}`;
+  } catch (err) {
+    resultEl.textContent = `Error: ${err.message}`;
+  }
+}
+
 function wireEvents() {
   el('permBtn').addEventListener('click', ensureNotificationPermission);
   el('refreshBtn').addEventListener('click', () => fetchDashboard({ forceRefresh: true }));
@@ -822,6 +853,7 @@ function wireEvents() {
   el('addTrainBtn').addEventListener('click', addCustomTrain);
   el('resetTrainsBtn').addEventListener('click', resetTrains);
   el('testWaBtn').addEventListener('click', testWhatsApp);
+  el('testTelegramBtn').addEventListener('click', testTelegram);
   el('settingsForm').addEventListener('submit', saveSettings);
 }
 

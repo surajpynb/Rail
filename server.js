@@ -278,6 +278,15 @@ export function createRailApp({
         return;
       }
 
+      if (pathname === '/api/notify/telegram-test' && req.method === 'POST') {
+        const settings = store.getSettings();
+        const text =
+          'धनबाद–गोमोह रेल अलर्ट (टेस्ट)\nटेलीग्राम नोटिफिकेशन सही से जुड़ गया है। अब सभी ट्रेन अलर्ट इसी चैट में हिन्दी में आएँगे।';
+        const result = await dispatcher.sendTelegram(text, settings.notifications.telegram);
+        sendJson(res, result.sent ? 200 : 400, result);
+        return;
+      }
+
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { error: 'API route not found' });
         return;

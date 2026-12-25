@@ -20,24 +20,37 @@ npm start
 
 Open **http://127.0.0.1:3000**. Run tests anytime with `npm test`.
 
-## Setting Up Single-Chat WhatsApp Alerts
+## Setting Up Alerts (No Device Linking)
 
-### Option 1: Green API Developer Plan (free, up to 3 chats — recommended while CallMeBot is full)
+### Option A: Telegram Private Bot (recommended — free, separate chat, no device linking)
+1. In Telegram, open **@BotFather** → send `/newbot` → follow prompts → copy the **bot token**.
+2. Send your new bot any message (e.g. `hi`).
+3. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser and copy `result[0].message.chat.id` (your Chat ID).
+4. In **Settings → Telegram**, enable Telegram, paste the token and Chat ID(s) (comma-separated for multiple people), save, and click **Send Test Hindi Telegram**.
+5. For 24×7 hosting, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` env vars.
+
+### Option B: CallMeBot WhatsApp Bot (free, separate chat from CallMeBot, no device linking)
+1. Save the CallMeBot WhatsApp bot contact on your phone (from `callmebot.com/blog/free-api-whatsapp-messages/`).
+2. Send its one-time activation message on WhatsApp; it replies with your personal **API key**.
+3. Open **Settings → WhatsApp**, choose **CallMeBot**, add your number (`+91XXXXXXXXXX`) and API key, save, and click **Send Test Hindi WhatsApp**.
+4. Repeat on your father's phone later and add him as a second recipient with his own key.
+
+### Option C: Meta WhatsApp Cloud API (official business sender — no device linking)
+- Messages come from your own dedicated business number, not your personal WhatsApp.
+- Offers 1,000 free service messages/month inside a 24h user-initiated window; proactive outbound alerts outside 24h require an approved Hindi utility template (note: Meta bills utility templates per message).
+- Set `Phone Number ID`, `Access Token`, and optional `Template Name` (`hi`) in **Settings → WhatsApp**.
+
+### Avoid: Green API (links your WhatsApp device)
+Green API works via WhatsApp Web linked-device pairing: it mirrors your personal chats and sends alerts from your own number into your **"Message Yourself"** chat. If you care about privacy and want a separate chat, use Telegram or CallMeBot instead.
+
+## Legacy WhatsApp Setup Notes
+
+### Green API Developer Plan (free, up to 3 chats)
 1. Create a free account at **green-api.com** and create a **Developer** instance (free, allows up to 3 chats — plenty for you + your father).
 2. Scan the QR code once in the Green API console from your phone (**WhatsApp → Linked Devices**).
 3. Copy `apiUrl`, `idInstance`, and `apiTokenInstance` into **Settings → WhatsApp → Green API**.
 4. Add **only your number** (`+91XXXXXXXXXX`), save, and click **Send Test Hindi WhatsApp**.
 5. Later, add your father's number as a second recipient in the same list (stays under the 3-chat free limit).
-
-### Option 2: CallMeBot (free shared bot — slots are often full)
-1. Save the CallMeBot WhatsApp bot contact on your phone (from `callmebot.com/blog/free-api-whatsapp-messages/`).
-2. Send its one-time activation message on WhatsApp; it replies with your personal **API key**.
-3. Open **Settings → WhatsApp**, choose **CallMeBot**, add **only your number** (`+91XXXXXXXXXX`) and API key, save, and click **Send Test Hindi WhatsApp**.
-4. Whenever you're ready to include your father, repeat steps 1–2 on his phone and add him as a second recipient in Settings (each person gets all messages in their own single chat thread).
-
-### Option 3: Meta WhatsApp Cloud API (official business sender)
-- Gives 1,000 free service messages/month inside a 24h user-initiated window; proactive outbound alerts outside 24h require an approved Hindi utility template (note: Meta bills utility templates per message).
-- Set `Phone Number ID`, `Access Token`, and optional `Template Name` (`hi`) in **Settings → WhatsApp**.
 
 ## Making It Live 24×7 for Free (Deploy to Render)
 
@@ -47,9 +60,9 @@ A ready-to-use [Dockerfile](Dockerfile) and [render.yaml](render.yaml) are inclu
 2. Create a free account on **Render.com** → **New → Blueprint** → select your repo (it picks up `render.yaml` automatically).
 3. Add your secrets as Render **Environment Variables**:
    - `RAIL_PROVIDER=auto`
-   - `RAILCORE_API_KEY` / `RAILRADAR_API_KEY`
-   - `WHATSAPP_MODE=callmebot`
-   - `CALLMEBOT_PHONE=+91XXXXXXXXXX`
-   - `CALLMEBOT_API_KEY=XXXXXX`
+   - `RAILRADAR_API_KEY` (and optionally `RAILCORE_API_KEY` for 1,000 req/month)
+   - `TELEGRAM_BOT_TOKEN=123456:ABC...`
+   - `TELEGRAM_CHAT_ID=123456789`
+   - `WHATSAPP_MODE=disabled` (or `callmebot` / `meta` if using WhatsApp)
    *(Because these are stored in environment variables, nothing is lost even if the free container restarts.)*
 4. Render's free web tier sleeps after 15 minutes of inactivity. Set up a free 10-minute ping on **cron-job.org** or **UptimeRobot** pointing at `https://<your-app>.onrender.com/api/health` so your server stays awake **24×7**!

@@ -122,6 +122,37 @@ test('StationBoardClient auto mode rotates between dual keys and fails over on e
   }
 });
 
+test('NotificationDispatcher sends Telegram alerts to configured chat IDs', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rail-tg-'));
+  try {
+    const store = new AppStore(tmpDir);
+    const seen = [];
+    const mockFetch = async (url, opts) => {
+      seen.push({ url, method: opts.method, body: opts.body });
+      return { ok: true, async text() { return '{"ok":true}'; } };
+    };
+    const dispatcher = new NotificationDispatcher({ store, fetchImpl: mockFetch });
+
+    const res = await dispatcher.sendTelegram('63541 पकड़ें', {
+      enabled: true,
+      botToken: 'BOT-TOKEN',
+      chatIds: ['111111', '222222'],
+    });
+    assert.equal(res.sent, true);
+    assert.equal(res.sentCount, 2);
+    assert.equal(res.totalCount, 2);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].url, 'https://api.telegram.org/botBOT-TOKEN/sendMessage');
+    assert.equal(JSON.parse(seen[0].body).chat_id, '111111');
+    assert.equal(JSON.parse(seen[1].body).chat_id, '222222');
+
+    const disabled = await dispatcher.sendTelegram('test', { enabled: false, botToken: 'BOT-TOKEN', chatIds: ['1'] });
+    assert.equal(disabled.sent, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('NotificationDispatcher sends WhatsApp only to enabled recipients in single-chat mode', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rail-wa-multi-'));
   try {

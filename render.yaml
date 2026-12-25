@@ -14,7 +14,7 @@ services:
       - key: RAILRADAR_API_KEY
         sync: false
       - key: WHATSAPP_MODE
-        value: "greenapi"
+        value: "disabled"
       - key: WHATSAPP_TO
         sync: false
       - key: GREENAPI_API_URL
@@ -37,5 +37,9 @@ services:
         sync: false
       - key: META_WA_TEMPLATE_LANG
         value: "hi"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
       - key: CRON_SECRET
         sync: false

@@ -70,7 +70,19 @@ function buildInitialRecipients() {
   ];
 }
 
+function parseTelegramChatIds(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function createDefaultSettings() {
+  const telegramChatIds = parseTelegramChatIds(
+    process.env.TELEGRAM_CHAT_ID || process.env.TELEGRAM_CHAT_IDS
+  );
+  const telegramBotToken = process.env.TELEGRAM_BOT_TOKEN || '';
+
   return {
     // 'demo' | 'railcore' | 'railradar' | 'auto' (rotates/fails over between configured free keys)
     provider: process.env.RAIL_PROVIDER || 'demo',
@@ -132,6 +144,12 @@ export function createDefaultSettings() {
           templateName: process.env.META_WA_TEMPLATE_NAME || '',
           templateLang: process.env.META_WA_TEMPLATE_LANG || 'hi',
         },
+      },
+      // Telegram bot: private separate chat, no linked device, no personal chat access.
+      telegram: {
+        enabled: Boolean(telegramBotToken && telegramChatIds.length),
+        botToken: telegramBotToken,
+        chatIds: telegramChatIds,
       },
     },
     trains: cloneDefaultTrains(),
@@ -283,6 +301,13 @@ export class AppStore {
             tokenConfigured: Boolean(wa.meta?.token),
           },
         },
+        telegram: {
+          enabled: Boolean(s.notifications?.telegram?.enabled),
+          botTokenConfigured: Boolean(s.notifications?.telegram?.botToken),
+          chatIds: Array.isArray(s.notifications?.telegram?.chatIds)
+            ? s.notifications.telegram.chatIds
+            : [],
+        },
       },
       trains: s.trains,
       schedulerEnabled: Boolean(s.schedulerEnabled),
@@ -354,6 +379,23 @@ export class AppStore {
         next.notifications.whatsapp.meta.token = '';
       }
       delete next.notifications.whatsapp.meta.clearToken;
+    }
+
+    if (patch?.notifications?.telegram) {
+      const incoming = patch.notifications.telegram;
+      if (!incoming.botToken && !incoming.clearToken) {
+        next.notifications.telegram.botToken = this.settings.notifications.telegram?.botToken || '';
+      }
+      if (incoming.clearToken) {
+        next.notifications.telegram.botToken = '';
+      }
+      if (incoming.chatIds !== undefined) {
+        next.notifications.telegram.chatIds = Array.isArray(incoming.chatIds)
+          ? incoming.chatIds.map((id) => String(id).trim()).filter(Boolean)
+          : parseTelegramChatIds(incoming.chatIds);
+      }
+      next.notifications.telegram.enabled = Boolean(incoming.enabled);
+      delete next.notifications.telegram.clearToken;
     }
 
     if (Array.isArray(patch?.trains?.morning)) {

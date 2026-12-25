@@ -202,6 +202,7 @@
         <button type="button" class="modal-tab" data-pane="paneRules">Watcher &amp; Rules</button>
         <button type="button" class="modal-tab" data-pane="paneTrains">Train List</button>
         <button type="button" class="modal-tab" data-pane="paneWhatsapp">WhatsApp</button>
+        <button type="button" class="modal-tab" data-pane="paneTelegram">Telegram</button>
       </div>
 
       <form id="settingsForm" class="modal-body">
@@ -372,10 +373,10 @@
           <div class="field">
             <label for="waMode">WhatsApp Provider</label>
             <select id="waMode">
-              <option value="disabled">Disabled (browser alerts only)</option>
-              <option value="greenapi">Green API Developer Plan (free, up to 3 chats — recommended)</option>
-              <option value="callmebot">CallMeBot (free shared bot — often full)</option>
-              <option value="meta">Meta WhatsApp Cloud API (official business sender)</option>
+              <option value="disabled">Disabled (browser / Telegram alerts only)</option>
+              <option value="callmebot">CallMeBot (free WhatsApp bot — separate chat, no device linking)</option>
+              <option value="meta">Meta WhatsApp Cloud API (official business sender — no device linking)</option>
+              <option value="greenapi">Green API (links your WhatsApp device — messages arrive as self chat)</option>
             </select>
           </div>
 
@@ -395,7 +396,7 @@
               <label for="greenApiToken">API Token (apiTokenInstance) <span id="greenTokenState" class="key-state"></span></label>
               <input id="greenApiToken" type="password" placeholder="Paste apiTokenInstance" autocomplete="off" />
             </div>
-            <p class="hint">Free setup at <strong>green-api.com</strong>: create a free <strong>Developer</strong> instance (allows up to 3 chats — enough for you + your father!), scan the QR code once from WhatsApp → Linked Devices, then copy <code>apiUrl</code>, <code>idInstance</code>, and <code>apiTokenInstance</code> here. Tip: you can enter your own phone number (<code>91XXXXXXXXXX</code>) to receive alerts in your single chat.</p>
+            <p class="hint"><strong>Privacy note:</strong> Green API works by linking your WhatsApp as a device, so it can mirror your chats and sends alerts as your own number (in your "Message Yourself" chat). If you don't want that, use <strong>Telegram</strong> or <strong>CallMeBot</strong> instead. Free setup at <strong>green-api.com</strong>: create a free <strong>Developer</strong> instance, scan the QR code from WhatsApp → Linked Devices, then copy <code>apiUrl</code>, <code>idInstance</code>, and <code>apiTokenInstance</code> here.</p>
           </div>
 
           <div id="waRecipientsSection" class="wa-fields hidden">
@@ -440,6 +441,37 @@
           <div class="wa-test-row">
             <button id="testWaBtn" type="button" class="btn btn-secondary btn-sm">Send Test Hindi WhatsApp</button>
             <span id="waTestResult" class="hint"></span>
+          </div>
+        </div>
+
+        <!-- Telegram Pane -->
+        <div id="paneTelegram" class="tab-pane">
+          <div class="banner banner-info">
+            <strong>Separate chat · privacy-safe:</strong> Telegram alerts are sent by your own private bot and arrive in their own chat thread. No linked device, no access to your chats, no per-message cost.
+          </div>
+
+          <label class="toggle-row">
+            <input id="telegramEnabled" type="checkbox" />
+            <span>Enable Telegram alerts (works alongside browser alerts)</span>
+          </label>
+
+          <div class="field">
+            <label for="telegramBotToken">Bot Token <span id="telegramTokenState" class="key-state"></span></label>
+            <input id="telegramBotToken" type="password" placeholder="Paste token from @BotFather (leave blank to keep existing)" autocomplete="off" />
+          </div>
+
+          <div class="field">
+            <label for="telegramChatIds">Chat ID(s)</label>
+            <input id="telegramChatIds" type="text" placeholder="123456789 or 123456789, 987654321" class="mono" />
+            <p class="hint">
+              Setup (2 min): in Telegram open <strong>@BotFather</strong> → send <code>/newbot</code> → copy the bot token. Send your new bot any message (e.g. <code>hi</code>), then open
+              <code>https://api.telegram.org/bot&lt;TOKEN&gt;/getUpdates</code> in a browser and copy <code>result[0].message.chat.id</code> here. Add your father's chat ID later, comma-separated. Save settings before sending a test.
+            </p>
+          </div>
+
+          <div class="wa-test-row">
+            <button id="testTelegramBtn" type="button" class="btn btn-secondary btn-sm">Send Test Hindi Telegram</button>
+            <span id="telegramTestResult" class="hint"></span>
           </div>
         </div>
 

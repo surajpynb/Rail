@@ -196,6 +196,59 @@ export class NotificationDispatcher {
   }
 
   /**
+   * Send a Telegram message to all configured chat IDs via a private bot.
+   * No linked device and no access to personal chats.
+   */
+  async sendTelegram(text, tgConfig = {}) {
+    const token = String(tgConfig.botToken || '').trim();
+    const chatIds = (Array.isArray(tgConfig.chatIds) ? tgConfig.chatIds : String(tgConfig.chatIds || '').split(','))
+      .map((id) => String(id).trim())
+      .filter(Boolean);
+
+    if (!tgConfig.enabled) {
+      return { sent: false, mode: 'telegram', enabled: false, sentCount: 0, totalCount: 0, results: [], reason: 'Telegram is disabled' };
+    }
+    if (!token) {
+      return { sent: false, mode: 'telegram', enabled: true, sentCount: 0, totalCount: chatIds.length, results: [], reason: 'Telegram bot token missing' };
+    }
+    if (chatIds.length === 0) {
+      return { sent: false, mode: 'telegram', enabled: true, sentCount: 0, totalCount: 0, results: [], reason: 'No Telegram chat IDs configured' };
+    }
+
+    const results = [];
+    for (const chatId of chatIds) {
+      try {
+        const res = await this.fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+        });
+        const body = await res.text().catch(() => '');
+        if (!res.ok) {
+          results.push({ chatId, sent: false, reason: `HTTP ${res.status}: ${body.slice(0, 140)}` });
+        } else {
+          results.push({ chatId, sent: true, responsePreview: body.slice(0, 120) });
+        }
+      } catch (err) {
+        results.push({ chatId, sent: false, reason: err.message });
+      }
+    }
+
+    const sentCount = results.filter((r) => r.sent).length;
+    const failedReasons = results.filter((r) => !r.sent).map((r) => `${r.chatId}: ${r.reason}`);
+    return {
+      sent: sentCount > 0,
+      mode: 'telegram',
+      enabled: true,
+      partial: sentCount > 0 && sentCount < results.length,
+      sentCount,
+      totalCount: results.length,
+      results,
+      reason: failedReasons.length > 0 ? failedReasons.join('; ') : null,
+    };
+  }
+
+  /**
    * Send a WhatsApp message to all enabled recipients (single chat thread per recipient).
    */
   async sendWhatsApp(text, waConfig) {
@@ -254,15 +307,21 @@ export class NotificationDispatcher {
     const useWhatsApp = channels
       ? channels.includes('whatsapp')
       : settings.notifications.whatsapp?.mode !== 'disabled';
+    const tgConfig = settings.notifications.telegram || {};
+    const useTelegram = channels
+      ? channels.includes('telegram')
+      : Boolean(tgConfig.enabled && tgConfig.botToken && (tgConfig.chatIds || []).length);
 
     const title = overrideNotification?.title || recommendation.notification.title;
     const body = overrideNotification?.body || recommendation.notification.body;
     const whatsappText = `*${title}*\n${body}`;
+    const telegramText = `${title}\n${body}`;
     const severity = overrideSeverity || recommendation.severity;
 
     const delivery = {
       browser: { sent: false, activeClients: this.getClientCount() },
       whatsapp: { sent: false, mode: settings.notifications.whatsapp?.mode || 'disabled', recipients: [] },
+      telegram: { sent: false, mode: tgConfig.enabled ? 'telegram' : 'disabled', results: [] },
     };
 
     const entry = {
@@ -277,6 +336,7 @@ export class NotificationDispatcher {
       title,
       body,
       whatsappText,
+      telegramText,
       provider: recommendation.provider,
       scenarioId: recommendation.scenarioId,
       signature: recommendation.signature,
@@ -294,6 +354,10 @@ export class NotificationDispatcher {
 
     if (useWhatsApp) {
       delivery.whatsapp = await this.sendWhatsApp(whatsappText, settings.notifications.whatsapp);
+    }
+
+    if (useTelegram) {
+      delivery.telegram = await this.sendTelegram(telegramText, tgConfig);
     }
 
     entry.delivery = delivery;
