@@ -10,6 +10,42 @@ export function getTelegramMarker(legId) {
   return '🚆 DHN-GMO';
 }
 
+function normalizeHttpUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.toString();
+  } catch {
+    // Ignore malformed URLs instead of making Telegram reject the whole message.
+  }
+  return null;
+}
+
+function getPublicAppUrl() {
+  return normalizeHttpUrl(
+    process.env.PUBLIC_BASE_URL ||
+      process.env.APP_BASE_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      ''
+  );
+}
+
+/**
+ * Build a single-row Telegram inline keyboard from valid http(s) URL buttons.
+ */
+export function buildTelegramInlineKeyboard(buttons = []) {
+  const row = [];
+  for (const button of buttons) {
+    const text = String(button?.text || '').trim();
+    const url = normalizeHttpUrl(button?.url);
+    if (!text || !url) continue;
+    row.push({ text, url });
+  }
+  if (row.length === 0) return null;
+  return { inline_keyboard: [row] };
+}
+
 function getActiveRecipients(waConfig) {
   const list = Array.isArray(waConfig?.recipients) ? waConfig.recipients : [];
   const enabled = list.filter((r) => r && r.enabled !== false && String(r.phone || '').trim());
@@ -209,7 +245,7 @@ export class NotificationDispatcher {
    * Send a Telegram message to all configured chat IDs via a private bot.
    * No linked device and no access to personal chats.
    */
-  async sendTelegram(text, tgConfig = {}) {
+  async sendTelegram(text, tgConfig = {}, { replyMarkup = null } = {}) {
     const token = String(tgConfig.botToken || '').trim();
     const chatIds = (Array.isArray(tgConfig.chatIds) ? tgConfig.chatIds : String(tgConfig.chatIds || '').split(','))
       .map((id) => String(id).trim())
@@ -228,10 +264,12 @@ export class NotificationDispatcher {
     const results = [];
     for (const chatId of chatIds) {
       try {
+        const payload = { chat_id: chatId, text, disable_web_page_preview: true };
+        if (replyMarkup) payload.reply_markup = replyMarkup;
         const res = await this.fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+          body: JSON.stringify(payload),
         });
         const body = await res.text().catch(() => '');
         if (!res.ok) {
@@ -327,6 +365,10 @@ export class NotificationDispatcher {
     const whatsappText = `*${title}*\n${body}`;
     // Marker prefix makes it easy to filter these alerts in phone automation apps.
     const telegramText = `${getTelegramMarker(recommendation.legId)}\n${title}\n${body}`;
+    const appUrl = getPublicAppUrl();
+    const telegramReplyMarkup = buildTelegramInlineKeyboard(
+      appUrl ? [{ text: 'ऐप खोलें', url: appUrl }] : []
+    );
     const severity = overrideSeverity || recommendation.severity;
 
     const delivery = {
@@ -368,7 +410,9 @@ export class NotificationDispatcher {
     }
 
     if (useTelegram) {
-      delivery.telegram = await this.sendTelegram(telegramText, tgConfig);
+      delivery.telegram = await this.sendTelegram(telegramText, tgConfig, {
+        replyMarkup: telegramReplyMarkup,
+      });
     }
 
     entry.delivery = delivery;
@@ -401,6 +445,11 @@ export class NotificationDispatcher {
     const body = alert.body;
     const whatsappText = `*${title}*\n${body}`;
     const telegramText = `${getTelegramMarker('route_news')}\n${title}\n${body}`;
+    const appUrl = getPublicAppUrl();
+    const telegramButtons = [];
+    if (alert.url) telegramButtons.push({ text: 'पूरी खबर पढ़ें', url: alert.url });
+    if (appUrl) telegramButtons.push({ text: 'ऐप खोलें', url: appUrl });
+    const telegramReplyMarkup = buildTelegramInlineKeyboard(telegramButtons);
     const severity = alert.severity || 'warning';
 
     const delivery = {
@@ -446,7 +495,9 @@ export class NotificationDispatcher {
     }
 
     if (useTelegram) {
-      delivery.telegram = await this.sendTelegram(telegramText, tgConfig);
+      delivery.telegram = await this.sendTelegram(telegramText, tgConfig, {
+        replyMarkup: telegramReplyMarkup,
+      });
     }
 
     entry.delivery = delivery;

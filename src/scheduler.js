@@ -15,7 +15,8 @@ function isWithinWindow(minutesOfDay, startHhmm, endHhmm) {
 
 /**
  * 24x7 IST Scheduler + Smart Real-Time Change Watcher:
- * 1. Sends the primary Hindi alert at checkTime (e.g. 05:05 morning, 13:50 return).
+ * 1. Sends the primary Hindi alert at checkTime (e.g. 05:05 morning, 13:50 return),
+ *    with catch-up until the leg's watch window ends if the server was asleep late.
  * 2. During active commute watch windows, polls live status periodically (respecting
  *    free 500/mo or 1,000/mo dual-key API limits!) and stops automatically once no
  *    remaining viable train exists for that leg today.
@@ -105,11 +106,13 @@ export class DailyScheduler {
         const primaryDedupeKey = `${ist.dateKey}:${legId}:primary`;
         const primarySent = Boolean(state.lastSent?.[primaryDedupeKey]);
         const primaryMin = parseTimeToMinutes(legConfig.checkTime);
+        const watchEnd = legConfig.watchEnd || (legId === 'morning' ? '07:30' : '16:45');
+        // Catch up if the server was asleep/restarting at the exact check time:
+        // send once any time from checkTime until the commute watch window ends.
         const primaryDue =
           primaryMin !== null &&
           !primarySent &&
-          ist.minutesOfDay - primaryMin >= 0 &&
-          ist.minutesOfDay - primaryMin <= 2;
+          isWithinWindow(ist.minutesOfDay, legConfig.checkTime, watchEnd);
 
         // 1. Primary scheduled daily notification
         if (primaryDue) {

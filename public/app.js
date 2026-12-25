@@ -403,10 +403,14 @@ function render() {
           ? (tg.sent ? `Telegram ✓ (${tg.sentCount}/${tg.totalCount})` : `Telegram err (${tg.reason || 'failed'})`)
           : '';
         const channelMeta = [timeStr, entry.trigger, browserMark, waStatus, tgStatus].filter(Boolean).join(' · ');
+        const sourceLink = entry.sourceUrl
+          ? `<div class="history-meta"><a href="${escapeHtml(entry.sourceUrl)}" target="_blank" rel="noopener noreferrer">पूरी खबर पढ़ें</a></div>`
+          : '';
         return `
           <li class="history-item sev-${escapeHtml(entry.severity || 'ok')}">
             <div class="history-head"><span>${escapeHtml(entry.title)}</span></div>
             <div>${escapeHtml(entry.body)}</div>
+            ${sourceLink}
             <div class="history-meta">${escapeHtml(channelMeta)}</div>
           </li>
         `;

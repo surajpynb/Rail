@@ -177,7 +177,8 @@ test('Hindi alert and test alert builders produce Telegram-ready Hindi text', ()
   assert.match(alert.body, /धनबाद ⇄ गोमो रूट की जरूरी खबर/);
   assert.match(alert.body, /स्रोत: Jagran/);
   assert.match(alert.body, /IST/);
-  assert.match(alert.body, /पूरी खबर: https:\/\/news\.google\.com/);
+  assert.doesNotMatch(alert.body, /https?:\/\//);
+  assert.equal(alert.url, item.link);
   assert.equal(alert.severity, 'warning');
   assert.match(buildNewsTestAlert().title, /टेस्ट/);
 });
@@ -279,6 +280,11 @@ function makeBingRss(items) {
 
 test('RouteNewsWatcher seeds silently, then alerts only fresh critical non-duplicate stories', async () => {
   const h = makeWatcherHarness();
+  const envKeys = ['PUBLIC_BASE_URL', 'APP_BASE_URL', 'RENDER_EXTERNAL_URL'];
+  const previousEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  delete process.env.PUBLIC_BASE_URL;
+  delete process.env.APP_BASE_URL;
+  process.env.RENDER_EXTERNAL_URL = 'https://dhn-gmo-rail-alert.onrender.com';
   try {
     const storyA = 'आसनसोल मेगा ब्लॉक से धनबाद की कई ट्रेनें रद, पूर्वा एक्सप्रेस का मार्ग बदला; देखें पूरी सूची';
     const storyADuplicate = 'आसनसोल मेगा ब्लॉक से धनबाद की कई ट्रेनें रद्द, पूर्वा एक्सप्रेस का मार्ग बदला; देखें पूरी सूची';
@@ -333,11 +339,17 @@ test('RouteNewsWatcher seeds silently, then alerts only fresh critical non-dupli
       assert.match(call.text, new RegExp(storyB));
       assert.match(call.text, /स्रोत: Jagran/);
       assert.match(call.text, /IST/);
+      assert.doesNotMatch(call.text, /https?:\/\//);
       assert.equal(call.disable_web_page_preview, true);
+      assert.deepEqual(call.reply_markup.inline_keyboard[0], [
+        { text: 'पूरी खबर पढ़ें', url: second.dispatched[0].sourceUrl },
+        { text: 'ऐप खोलें', url: 'https://dhn-gmo-rail-alert.onrender.com/' },
+      ]);
     }
     const history = h.store.getState().history;
     assert.equal(history.length, 1);
     assert.equal(history[0].category, 'route_news');
+    assert.equal(history[0].sourceUrl, second.dispatched[0].sourceUrl);
     assert.equal(history[0].language, 'hi');
     assert.equal(history[0].source, 'Jagran');
     assert.equal(h.store.getState().news.totalAlerts, 1);
@@ -356,6 +368,10 @@ test('RouteNewsWatcher seeds silently, then alerts only fresh critical non-dupli
     assert.equal(status.pendingCount, 0);
   } finally {
     h.cleanup();
+    for (const key of envKeys) {
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+    }
   }
 });
 

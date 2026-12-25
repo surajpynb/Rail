@@ -9,7 +9,10 @@ import {
   StationBoardClient,
 } from '../src/providers.js';
 import { AppStore } from '../src/config.js';
-import { NotificationDispatcher } from '../src/notifiers.js';
+import {
+  NotificationDispatcher,
+  buildTelegramInlineKeyboard,
+} from '../src/notifiers.js';
 
 test('normalizeRailCoreBoard parses running, delayed, and cancelled trains', () => {
   const board = normalizeRailCoreBoard(
@@ -195,6 +198,102 @@ test('NotificationDispatcher sends Telegram alerts to configured chat IDs', asyn
     assert.equal(disabled.sent, false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildTelegramInlineKeyboard keeps only valid http(s) URL buttons', () => {
+  assert.equal(buildTelegramInlineKeyboard([]), null);
+  assert.equal(
+    buildTelegramInlineKeyboard([
+      { text: 'No URL', url: '' },
+      { text: 'Bad scheme', url: 'javascript:alert(1)' },
+    ]),
+    null
+  );
+  assert.deepEqual(
+    buildTelegramInlineKeyboard([
+      { text: 'पूरी खबर पढ़ें', url: 'https://news.google.com/rss/articles/abc' },
+      { text: 'Bad', url: 'ftp://example.com/file' },
+      { text: 'ऐप खोलें', url: 'https://dhn-gmo-rail-alert.onrender.com' },
+    ]),
+    {
+      inline_keyboard: [
+        [
+          { text: 'पूरी खबर पढ़ें', url: 'https://news.google.com/rss/articles/abc' },
+          { text: 'ऐप खोलें', url: 'https://dhn-gmo-rail-alert.onrender.com/' },
+        ],
+      ],
+    }
+  );
+});
+
+test('NotificationDispatcher attaches Telegram inline buttons to train and route-news alerts', async () => {
+  const envKeys = ['PUBLIC_BASE_URL', 'APP_BASE_URL', 'RENDER_EXTERNAL_URL'];
+  const previousEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  delete process.env.PUBLIC_BASE_URL;
+  delete process.env.APP_BASE_URL;
+  process.env.RENDER_EXTERNAL_URL = 'https://dhn-gmo-rail-alert.onrender.com';
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rail-inline-'));
+  try {
+    const store = new AppStore(tmpDir);
+    store.updateSettings({
+      notifications: {
+        browserEnabled: false,
+        whatsapp: { mode: 'disabled' },
+        telegram: { enabled: true, botToken: 'BOT-TOKEN', chatIds: ['111111'] },
+      },
+    });
+    const payloads = [];
+    const mockFetch = async (url, opts) => {
+      payloads.push(JSON.parse(opts.body));
+      return { ok: true, async text() { return '{"ok":true}'; } };
+    };
+    const dispatcher = new NotificationDispatcher({ store, fetchImpl: mockFetch });
+    const recommendation = {
+      legId: 'morning',
+      provider: 'demo',
+      severity: 'ok',
+      switchedFromUsual: false,
+      notification: { title: '63541 पकड़ें (PF 3)', body: 'धनबाद से 06:28 बजे · PF 3' },
+      signature: 'sig',
+      scenarioId: null,
+    };
+
+    await dispatcher.dispatch({ recommendation, trigger: 'test' });
+    const news = await dispatcher.dispatchRouteNews(
+      {
+        title: 'रूट अलर्ट: टेस्ट खबर',
+        body: 'धनबाद ⇄ गोमो रूट की जरूरी खबर।',
+        url: 'https://news.google.com/rss/articles/test-story',
+        severity: 'warning',
+      },
+      { trigger: 'test' }
+    );
+
+    assert.equal(payloads.length, 2);
+    assert.deepEqual(payloads[0].reply_markup, {
+      inline_keyboard: [
+        [{ text: 'ऐप खोलें', url: 'https://dhn-gmo-rail-alert.onrender.com/' }],
+      ],
+    });
+    assert.deepEqual(payloads[1].reply_markup, {
+      inline_keyboard: [
+        [
+          { text: 'पूरी खबर पढ़ें', url: 'https://news.google.com/rss/articles/test-story' },
+          { text: 'ऐप खोलें', url: 'https://dhn-gmo-rail-alert.onrender.com/' },
+        ],
+      ],
+    });
+    assert.doesNotMatch(payloads[1].text, /https?:\/\//);
+    assert.equal(news.sourceUrl, 'https://news.google.com/rss/articles/test-story');
+    assert.equal(payloads[0].disable_web_page_preview, true);
+    assert.equal(payloads[1].disable_web_page_preview, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    for (const key of envKeys) {
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+    }
   }
 });
 

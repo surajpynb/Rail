@@ -361,7 +361,6 @@ export function buildHindiNewsAlert(item, verdict = {}) {
   if (Number.isFinite(item.publishedMs)) meta.push(formatNewsIstTime(item.publishedMs));
   const lines = [`धनबाद ⇄ गोमो रूट की जरूरी खबर (${categoryLabel})।`];
   if (meta.length) lines.push(meta.join(' · '));
-  if (item.link) lines.push(`पूरी खबर: ${item.link}`);
   return {
     title: `रूट अलर्ट: ${headline}`,
     body: lines.join('\n'),

@@ -113,6 +113,33 @@ test('scheduler sends primary Hindi alert then watches active window for immedia
   }
 });
 
+test('scheduler catches up missed primary alerts until the watch window ends', async () => {
+  const srv = await startTempServer();
+  try {
+    // Before check time or after the commute window, no primary alert is sent.
+    assert.equal((await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '05:04'))).length, 0);
+    assert.equal((await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '12:00'))).length, 0);
+    assert.equal((await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '16:46'))).length, 0);
+
+    // Server was asleep/restarting at 05:05; wakes at 05:40 inside watch window -> catch-up.
+    const morningCatchUp = await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '05:40'));
+    assert.equal(morningCatchUp.length, 1);
+    assert.equal(morningCatchUp[0].trigger, 'schedule_primary');
+    assert.equal(morningCatchUp[0].legId, 'morning');
+    assert.match(morningCatchUp[0].title, /63541/);
+    assert.equal((await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '05:41'))).length, 0);
+
+    // Afternoon catch-up works the same way when the 13:50 check was missed.
+    const afternoonCatchUp = await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '14:40'));
+    assert.equal(afternoonCatchUp.length, 1);
+    assert.equal(afternoonCatchUp[0].trigger, 'schedule_primary');
+    assert.equal(afternoonCatchUp[0].legId, 'afternoon');
+    assert.equal((await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '14:41'))).length, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
 test('route-news status, settings, and test alert endpoint work through the server', async () => {
   const srv = await startTempServer();
   try {
