@@ -34,6 +34,28 @@ export function loadDotEnv(envPath = path.join(ROOT_DIR, '.env')) {
 }
 
 function buildInitialRecipients() {
+  const envList = process.env.WHATSAPP_TO || process.env.GREENAPI_TO || '';
+  if (envList.trim()) {
+    return envList
+      .split(',')
+      .map((entry, idx) => {
+        const trimmed = entry.trim();
+        if (!trimmed) return null;
+        const colonIdx = trimmed.indexOf(':');
+        const label = colonIdx > 0 ? trimmed.slice(0, colonIdx).trim() : idx === 0 ? 'Me' : `Recipient ${idx + 1}`;
+        const phone = colonIdx > 0 ? trimmed.slice(colonIdx + 1).trim() : trimmed;
+        if (!phone) return null;
+        return {
+          id: `env_${idx + 1}`,
+          label,
+          phone,
+          callmebotApiKey: idx === 0 ? process.env.CALLMEBOT_API_KEY || '' : '',
+          enabled: true,
+        };
+      })
+      .filter(Boolean);
+  }
+
   const envPhone = process.env.CALLMEBOT_PHONE || process.env.META_WA_TO || '';
   const envCmbKey = process.env.CALLMEBOT_API_KEY || '';
   if (!envPhone) return [];
