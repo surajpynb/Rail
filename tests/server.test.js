@@ -146,6 +146,12 @@ test('route-news status, settings, and test alert endpoint work through the serv
     const histRes = await fetch(`${srv.baseUrl}/api/history`);
     const hist = await histRes.json();
     assert.equal(hist.history[0].category, 'route_news');
+
+    const statusRes = await fetch(`${srv.baseUrl}/api/news/status`);
+    assert.equal(statusRes.status, 200);
+    const statusData = await statusRes.json();
+    assert.equal(statusData.news.enabled, true);
+    assert.equal(statusData.history[0].category, 'route_news');
   } finally {
     await srv.close();
   }

@@ -223,6 +223,18 @@ export function createRailApp({
         return;
       }
 
+      if (pathname === '/api/news/status' && req.method === 'GET') {
+        const state = store.getState();
+        sendJson(res, 200, {
+          ok: true,
+          news: newsWatcher.getStatus(),
+          history: (state.history || [])
+            .filter((entry) => entry.changeType === 'route_news')
+            .slice(0, 10),
+        });
+        return;
+      }
+
       if (pathname === '/api/notify/test' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const legId = body.legId === 'afternoon' ? 'afternoon' : 'morning';

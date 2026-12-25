@@ -12,9 +12,17 @@ const B = '(?<![\\p{L}\\p{M}])';
 const E = '(?![\\p{L}\\p{M}])';
 
 export const NEWS_QUERIES = [
-  '("गोमो" OR "गोमोह") (रेल OR ट्रेन OR रेलवे OR स्टेशन) when:2d',
-  '"धनबाद" (रेल OR ट्रेन OR रेलवे OR स्टेशन) when:2d',
+  '("धनबाद" OR "गोमो" OR "गोमोह") (रेल OR रेलवे OR स्टेशन OR ट्रेन OR ट्रेनें OR ट्रेनों OR मेमू OR एक्सप्रेस) when:2d',
   '("धनबाद" OR "गोमो" OR "गोमोह") ("रेल हादसा" OR "ट्रेन हादसा" OR "ट्रेन दुर्घटना" OR "पटरी से उतरी" OR "पटरी से उतरा" OR "ट्रैक क्षतिग्रस्त" OR "पटरी क्षतिग्रस्त" OR "ट्रेन में आग" OR "मेगा ब्लॉक" OR "ट्रेनें रद्द" OR "ट्रेनें प्रभावित") when:2d',
+];
+
+// Fallback queries when Google News RSS rate-limits shared cloud IPs (HTTP 429).
+// Bing News RSS is free/keyless and returns Hindi headlines for these searches.
+export const BING_FALLBACK_QUERIES = [
+  '"धनबाद" (रेल OR ट्रेन OR रेलवे OR स्टेशन)',
+  'गोमो रेल',
+  'धनबाद ट्रेन रद्द',
+  'धनबाद मेगा ब्लॉक',
 ];
 
 const ROUTE_RE = new RegExp(
@@ -165,18 +173,28 @@ function pickTag(xml, tag) {
   return match ? decodeXmlText(match[1]).trim() : '';
 }
 
-/**
- * Parse a Google News RSS XML payload into normalized items.
- */
-export function parseGoogleNewsRss(xml) {
+function extractOriginalLink(link) {
+  try {
+    const url = new URL(link);
+    const original = url.searchParams.get('url');
+    if (original && /^https?:\/\//i.test(original)) return original;
+  } catch {
+    // Keep original link as-is.
+  }
+  return link;
+}
+
+function parseNewsRss(xml, { sourceType = 'google' } = {}) {
   const items = [];
   for (const match of String(xml ?? '').matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
     const block = match[1];
-    const source = normalizeTitle(pickTag(block, 'source'));
+    const source = normalizeTitle(pickTag(block, 'source') || pickTag(block, 'News:Source'));
     const title = stripSourceSuffix(pickTag(block, 'title'), source);
     if (!title) continue;
-    const link = pickTag(block, 'link');
-    const guid = pickTag(block, 'guid');
+    let link = pickTag(block, 'link');
+    if (sourceType === 'bing') link = extractOriginalLink(link);
+    let guid = pickTag(block, 'guid');
+    if (!guid && sourceType === 'bing') guid = link || title;
     const pubDate = pickTag(block, 'pubDate');
     const publishedMs = Date.parse(pubDate);
     const validDate = Number.isFinite(publishedMs);
@@ -193,6 +211,20 @@ export function parseGoogleNewsRss(xml) {
     });
   }
   return items;
+}
+
+/**
+ * Parse a Google News RSS XML payload into normalized items.
+ */
+export function parseGoogleNewsRss(xml) {
+  return parseNewsRss(xml, { sourceType: 'google' });
+}
+
+/**
+ * Parse a Bing News RSS XML payload into normalized items.
+ */
+export function parseBingNewsRss(xml) {
+  return parseNewsRss(xml, { sourceType: 'bing' });
 }
 
 export function isRouteRelevant(text) {
@@ -336,11 +368,7 @@ export const NEWS_FETCH_HEADERS = {
   'Accept-Language': 'hi-IN,hi;q=0.9',
 };
 
-export async function fetchNewsQuery(
-  query,
-  { fetchImpl = globalThis.fetch, timeoutMs = 12_000 } = {}
-) {
-  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=hi&gl=IN&ceid=IN:hi`;
+async function fetchRss(url, { fetchImpl = globalThis.fetch, timeoutMs = 10_000, label = 'News RSS' } = {}) {
   const options = { headers: NEWS_FETCH_HEADERS };
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
     options.signal = AbortSignal.timeout(timeoutMs);
@@ -348,9 +376,27 @@ export async function fetchNewsQuery(
   const res = await fetchImpl(url, options);
   const body = await res.text();
   if (!res.ok) {
-    throw new Error(`Google News RSS HTTP ${res.status}`);
+    throw new Error(`${label} HTTP ${res.status}`);
   }
+  return body;
+}
+
+export async function fetchNewsQuery(
+  query,
+  { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {}
+) {
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=hi&gl=IN&ceid=IN:hi`;
+  const body = await fetchRss(url, { fetchImpl, timeoutMs, label: 'Google News RSS' });
   return parseGoogleNewsRss(body);
+}
+
+export async function fetchBingNewsQuery(
+  query,
+  { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {}
+) {
+  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=hi&cc=IN`;
+  const body = await fetchRss(url, { fetchImpl, timeoutMs, label: 'Bing News RSS' });
+  return parseBingNewsRss(body);
 }
 
 function clampPollMinutes(value, fallback = 15) {
@@ -396,6 +442,7 @@ export class RouteNewsWatcher {
     const ns = state.news;
     if (!ns.seen || typeof ns.seen !== 'object' || Array.isArray(ns.seen)) ns.seen = {};
     if (!Array.isArray(ns.recentEvents)) ns.recentEvents = [];
+    if (!Array.isArray(ns.lastWarnings)) ns.lastWarnings = [];
     if (typeof ns.initialized !== 'boolean') ns.initialized = false;
     return ns;
   }
@@ -433,23 +480,61 @@ export class RouteNewsWatcher {
   async _fetchAll() {
     const byId = new Map();
     const errors = [];
-    let successes = 0;
-    for (let i = 0; i < NEWS_QUERIES.length; i += 1) {
-      const query = NEWS_QUERIES[i];
-      if (i > 0 && this.queryDelayMs > 0) {
+    const stats = {
+      google: { queries: 0, ok: 0, failed: 0, items: 0 },
+      bing: { queries: 0, ok: 0, failed: 0, items: 0 },
+    };
+    let requests = 0;
+    const waitTurn = async () => {
+      if (requests > 0 && this.queryDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, this.queryDelayMs));
       }
+      requests += 1;
+    };
+    const addItems = (items, bucket) => {
+      bucket.items += items.length;
+      for (const item of items) {
+        if (!byId.has(item.id)) byId.set(item.id, item);
+      }
+    };
+
+    for (const query of NEWS_QUERIES) {
+      await waitTurn();
+      stats.google.queries += 1;
       try {
         const items = await fetchNewsQuery(query, { fetchImpl: this.fetchImpl });
-        successes += 1;
-        for (const item of items) {
-          if (!byId.has(item.id)) byId.set(item.id, item);
-        }
+        stats.google.ok += 1;
+        addItems(items, stats.google);
       } catch (err) {
-        errors.push({ query, message: err.message });
+        stats.google.failed += 1;
+        errors.push({ source: 'google', query, message: err.message });
       }
     }
-    return { items: [...byId.values()], errors, successes };
+
+    // Google News RSS can rate-limit shared cloud IPs (HTTP 429). Fall back to
+    // free Bing News RSS so critical route alerts still work.
+    if (stats.google.failed > 0) {
+      for (const query of BING_FALLBACK_QUERIES) {
+        await waitTurn();
+        stats.bing.queries += 1;
+        try {
+          const items = await fetchBingNewsQuery(query, { fetchImpl: this.fetchImpl });
+          stats.bing.ok += 1;
+          addItems(items, stats.bing);
+        } catch (err) {
+          stats.bing.failed += 1;
+          errors.push({ source: 'bing', query, message: err.message });
+        }
+      }
+      if (stats.bing.ok > 0) {
+        this.logger.log(
+          `[news] Google RSS failed ${stats.google.failed}/${stats.google.queries}; Bing fallback ok ${stats.bing.ok}/${stats.bing.queries}`
+        );
+      }
+    }
+
+    const successes = stats.google.ok + stats.bing.ok;
+    return { items: [...byId.values()], errors, successes, stats };
   }
 
   _markSeen(ns, item, now) {
@@ -508,8 +593,12 @@ export class RouteNewsWatcher {
     this.store.saveState();
     try {
       const feed = await this._fetchAll();
+      ns.lastSources = feed.stats;
       if (feed.successes === 0) {
-        throw new Error(feed.errors[0]?.message || 'All Google News RSS queries failed');
+        throw new Error(
+          feed.errors.map((e) => `${e.source === 'bing' ? 'Bing' : 'Google'}: ${e.message}`).join('; ') ||
+            'All news RSS queries failed'
+        );
       }
       const maxAgeHours = clampMaxAgeHours(settings.newsWatch?.maxAgeHours, 24);
       const candidates = [];
@@ -521,24 +610,29 @@ export class RouteNewsWatcher {
       }
       candidates.sort((a, b) => (a.item.publishedMs || 0) - (b.item.publishedMs || 0));
 
-      const errorSummary = feed.errors.length
-        ? feed.errors.map((e) => e.message).join('; ')
+      const warningSummary = feed.errors.length
+        ? feed.errors.map((e) => `${e.source === 'bing' ? 'Bing' : 'Google'}: ${e.message}`).join('; ')
         : null;
-      ns.lastError = errorSummary;
+      ns.lastError = null;
+      ns.lastWarnings = warningSummary ? [warningSummary] : [];
 
       if (!ns.initialized) {
+        let seededCount = 0;
         for (const { item, verdict } of candidates) {
           this._markSeen(ns, item, now);
-          this._rememberEvent(ns, item, verdict, headlineTokens(item.title), now, false);
+          const tokens = headlineTokens(item.title);
+          if (isDuplicateEvent(tokens, ns.recentEvents, nowMs)) continue;
+          this._rememberEvent(ns, item, verdict, tokens, now, false);
+          seededCount += 1;
         }
         ns.initialized = true;
         ns.seededAt = now.toISOString();
-        ns.seededCount = candidates.length;
+        ns.seededCount = seededCount;
         ns.lastSuccessAt = now.toISOString();
         this._prune(ns, nowMs);
         this.store.saveState();
-        this.logger.log(`[news] initial seed complete (${candidates.length} stories)`);
-        return { skipped: null, seeded: true, seededCount: candidates.length, dispatched: [], errors: feed.errors };
+        this.logger.log(`[news] initial seed complete (${seededCount} stories)`);
+        return { skipped: null, seeded: true, seededCount, dispatched: [], errors: feed.errors };
       }
 
       const maxAlerts = Math.max(1, Math.min(5, Number(settings.newsWatch?.maxAlertsPerPoll || 3)));
@@ -569,6 +663,7 @@ export class RouteNewsWatcher {
       return { skipped: null, seeded: false, seededCount: 0, dispatched, errors: feed.errors };
     } catch (err) {
       ns.lastError = err.message;
+      ns.lastWarnings = [];
       this.store.saveState();
       throw err;
     } finally {
@@ -587,6 +682,8 @@ export class RouteNewsWatcher {
       lastSuccessAt: ns.lastSuccessAt || null,
       lastAlertAt: ns.lastAlertAt || null,
       lastError: ns.lastError || null,
+      lastWarnings: Array.isArray(ns.lastWarnings) ? ns.lastWarnings : [],
+      lastSources: ns.lastSources || null,
       totalAlerts: Number(ns.totalAlerts || 0),
       nextPollAt: (() => {
         const last = Date.parse(ns.lastAttemptAt || '');

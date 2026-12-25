@@ -13,6 +13,7 @@ import {
   evaluateNewsItem,
   headlineTokens,
   isDuplicateEvent,
+  parseBingNewsRss,
   parseGoogleNewsRss,
   tokenSimilarity,
 } from '../src/news.js';
@@ -195,7 +196,11 @@ function makeWatcherHarness() {
   });
   const controller = {
     rssXml: '<rss><channel></channel></rss>',
+    bingXml: '<rss><channel></channel></rss>',
     failRss: false,
+    failBing: false,
+    failFirstGoogle: false,
+    _firstGoogleFailed: false,
     telegramCalls: [],
   };
   const mockFetch = async (url, options = {}) => {
@@ -203,7 +208,17 @@ function makeWatcherHarness() {
       if (controller.failRss) {
         return { ok: false, status: 429, text: async () => 'rate limited' };
       }
+      if (controller.failFirstGoogle && !controller._firstGoogleFailed) {
+        controller._firstGoogleFailed = true;
+        return { ok: false, status: 429, text: async () => 'rate limited' };
+      }
       return { ok: true, status: 200, text: async () => controller.rssXml };
+    }
+    if (String(url).startsWith('https://www.bing.com/news/search')) {
+      if (controller.failBing) {
+        return { ok: false, status: 503, text: async () => 'unavailable' };
+      }
+      return { ok: true, status: 200, text: async () => controller.bingXml };
     }
     if (String(url).startsWith('https://api.telegram.org/botTEST-TOKEN/sendMessage')) {
       const payload = JSON.parse(options.body);
@@ -242,6 +257,20 @@ function itemAt(minutesAgo, title, extra = {}) {
     pubDate: new Date(NOW.getTime() - minutesAgo * 60 * 1000).toUTCString(),
     link: extra.link || `https://news.google.com/rss/articles/${encodeURIComponent(title.slice(0, 24))}`,
   };
+}
+
+function makeBingRss(items) {
+  const body = items
+    .map((item) => {
+      const original = item.original || `https://example.com/news/${encodeURIComponent(item.title.slice(0, 30))}`;
+      const bingLink = `http://www.bing.com/news/apiclick.aspx?ref=FexRss&aid=&url=${encodeURIComponent(original)}&c=123`;
+      const title = item.rawTitle || item.title;
+      const pubDate = item.pubDate || NOW.toUTCString();
+      const source = item.source || 'Jagran';
+      return `<item><title>${xmlEscape(title)}</title><link>${xmlEscape(bingLink)}</link><pubDate>${pubDate}</pubDate><News:Source>${xmlEscape(source)}</News:Source></item>`;
+    })
+    .join('');
+  return `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Bing</title>${body}</channel></rss>`;
 }
 
 test('RouteNewsWatcher seeds silently, then alerts only fresh critical non-duplicate stories', async () => {
@@ -372,6 +401,7 @@ test('RouteNewsWatcher handles RSS failures, retries, and disabled mode safely',
   const h = makeWatcherHarness();
   try {
     h.controller.failRss = true;
+    h.controller.failBing = true;
     await assert.rejects(() => h.watcher.tick({ now: NOW, force: true }), /Google News RSS HTTP 429/);
     const ns = h.store.getState().news;
     assert.equal(ns.initialized, false);
@@ -395,6 +425,103 @@ test('RouteNewsWatcher handles RSS failures, retries, and disabled mode safely',
     const disabled = await h.watcher.tick({ now: new Date(NOW.getTime() + 60 * 60 * 1000), force: true });
     assert.equal(disabled.skipped, 'disabled');
     assert.equal(h.watcher.getStatus().enabled, false);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('Bing News RSS parser extracts original link, source, and date', () => {
+  const xml = makeBingRss([
+    {
+      title: 'रोज नहीं चलेगी रांची-नई दिल्ली राजधानी एक्सप्रेस, गोमो स्टेश के ...',
+      original: 'https://www.jagran.com/jharkhand/dhanbad-rajdhani-express-40479346.html',
+      source: 'दैनिक जागरण',
+      pubDate: 'Wed, 23 Dec 2026 21:24:00 GMT',
+    },
+  ]);
+  const items = parseBingNewsRss(xml);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'रोज नहीं चलेगी रांची-नई दिल्ली राजधानी एक्सप्रेस, गोमो स्टेश के ...');
+  assert.equal(items[0].source, 'दैनिक जागरण');
+  assert.equal(items[0].link, 'https://www.jagran.com/jharkhand/dhanbad-rajdhani-express-40479346.html');
+  assert.equal(items[0].publishedAt, '2026-12-23T21:24:00.000Z');
+  assert.ok(items[0].id);
+});
+
+test('RouteNewsWatcher falls back to Bing News RSS on Google 429 and still alerts only new stories', async () => {
+  const h = makeWatcherHarness();
+  try {
+    const storyA = 'आसनसोल मेगा ब्लॉक से धनबाद की कई ट्रेनें रद, पूर्वा एक्सप्रेस का मार्ग बदला; देखें पूरी सूची';
+    const storyB = 'गोमो स्टेशन के पास ट्रेन में लगी आग, यात्री सुरक्षित';
+    const storyBVariant = 'गोमो स्टेशन के पास ट्रेन में लगी आग, यात्री सुरक्षित रहे';
+    const storyC = 'धनबाद-गोमो के बीच रेलवे ट्रैक पर भूस्खलन, ट्रेनें रुकीं';
+
+    // Google is rate-limited; Bing fallback seeds silently.
+    h.controller.failRss = true;
+    h.controller.bingXml = makeBingRss([
+      { ...itemAt(90, storyA), original: 'https://example.com/a' },
+      { ...itemAt(30 * 60, 'धनबाद-गोमो रूट पर पुरानी खबर, कई ट्रेनें रद्द'), original: 'https://example.com/old' },
+    ]);
+    const seeded = await h.watcher.tick({ now: NOW, force: true });
+    assert.equal(seeded.seeded, true);
+    assert.equal(seeded.seededCount, 1);
+    assert.equal(seeded.dispatched.length, 0);
+    assert.equal(h.controller.telegramCalls.length, 0);
+    let status = h.watcher.getStatus(NOW);
+    assert.equal(status.lastError, null);
+    assert.match(status.lastWarnings[0], /Google News RSS HTTP 429/);
+    assert.equal(status.lastSources.google.failed, 2);
+    assert.equal(status.lastSources.bing.ok, 4);
+    assert.equal(status.lastSources.google.ok, 0);
+
+    // Next poll: Google still down, Bing delivers a fresh story -> Telegram both chats.
+    h.controller.bingXml = makeBingRss([
+      { ...itemAt(91, storyA), original: 'https://example.com/a' },
+      { ...itemAt(45, storyB), original: 'https://example.com/b' },
+    ]);
+    const alertRun = await h.watcher.tick({ now: new Date(NOW.getTime() + 16 * 60 * 1000), force: true });
+    assert.equal(alertRun.dispatched.length, 1);
+    assert.equal(alertRun.dispatched[0].delivery.telegram.sentCount, 2);
+    assert.equal(h.controller.telegramCalls.length, 2);
+    assert.match(h.controller.telegramCalls[0].text, new RegExp(storyB));
+
+    // Google recovers: same story from Google is suppressed by event similarity; new story alerts.
+    h.controller.failRss = false;
+    h.controller.rssXml = makeRss([
+      itemAt(46, storyBVariant, { guid: 'G-B' }),
+      itemAt(20, storyC, { guid: 'G-C' }),
+    ]);
+    const recoverRun = await h.watcher.tick({ now: new Date(NOW.getTime() + 32 * 60 * 1000), force: true });
+    assert.equal(recoverRun.dispatched.length, 1);
+    assert.match(recoverRun.dispatched[0].title, new RegExp(storyC));
+    assert.equal(h.controller.telegramCalls.length, 4);
+    status = h.watcher.getStatus(new Date(NOW.getTime() + 32 * 60 * 1000));
+    assert.deepEqual(status.lastWarnings, []);
+    assert.equal(status.lastSources.google.ok, 2);
+    assert.equal(status.lastSources.bing.queries, 0);
+    assert.equal(status.totalAlerts, 2);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('RouteNewsWatcher uses Bing fallback when only one Google query is rate-limited', async () => {
+  const h = makeWatcherHarness();
+  try {
+    h.controller.failFirstGoogle = true;
+    const story = 'धनबाद-गोमो रूट पर पटरी क्षतिग्रस्त, कई ट्रेनें रद्द';
+    h.controller.rssXml = makeRss([itemAt(60, story, { guid: 'PARTIAL-1' })]);
+    h.controller.bingXml = makeBingRss([{ ...itemAt(60, story), original: 'https://example.com/partial' }]);
+    const seeded = await h.watcher.tick({ now: NOW, force: true });
+    assert.equal(seeded.seeded, true);
+    assert.equal(seeded.seededCount, 1);
+    const status = h.watcher.getStatus(NOW);
+    assert.equal(status.lastError, null);
+    assert.match(status.lastWarnings[0], /Google News RSS HTTP 429/);
+    assert.equal(status.lastSources.google.failed, 1);
+    assert.equal(status.lastSources.google.ok, 1);
+    assert.equal(status.lastSources.bing.ok, 4);
+    assert.equal(status.lastSources.bing.items, 4);
   } finally {
     h.cleanup();
   }

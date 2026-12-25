@@ -188,6 +188,8 @@ export function createDefaultNewsState() {
     lastSuccessAt: null,
     lastAlertAt: null,
     lastError: null,
+    lastWarnings: [],
+    lastSources: null,
     totalAlerts: 0,
     seededAt: null,
     seededCount: 0,
@@ -480,6 +482,7 @@ export class AppStore {
       this.state.news.seen = {};
     }
     if (!Array.isArray(this.state.news.recentEvents)) this.state.news.recentEvents = [];
+    if (!Array.isArray(this.state.news.lastWarnings)) this.state.news.lastWarnings = [];
     return this.state;
   }
 
