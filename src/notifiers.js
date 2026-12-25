@@ -315,7 +315,8 @@ export class NotificationDispatcher {
     const title = overrideNotification?.title || recommendation.notification.title;
     const body = overrideNotification?.body || recommendation.notification.body;
     const whatsappText = `*${title}*\n${body}`;
-    const telegramText = `${title}\n${body}`;
+    // Marker prefix makes it easy to filter these alerts in phone automation apps.
+    const telegramText = `🚆 DHN-GMO\n${title}\n${body}`;
     const severity = overrideSeverity || recommendation.severity;
 
     const delivery = {
