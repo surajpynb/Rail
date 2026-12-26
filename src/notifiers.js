@@ -72,10 +72,21 @@ function getActiveRecipients(waConfig) {
  * and multi-recipient WhatsApp delivery (single continuous chat per recipient).
  */
 export class NotificationDispatcher {
-  constructor({ store, fetchImpl = globalThis.fetch } = {}) {
+  constructor({
+    store,
+    fetchImpl = globalThis.fetch,
+    telegramRetries = 2,
+    telegramRetryDelayMs = 400,
+    telegramTimeoutMs = 10000,
+    sleep = null,
+  } = {}) {
     this.store = store;
     this.fetchImpl = fetchImpl;
     this.sseClients = new Set();
+    this.telegramRetries = Math.max(0, Number(telegramRetries) || 0);
+    this.telegramRetryDelayMs = Math.max(0, Number(telegramRetryDelayMs) || 0);
+    this.telegramTimeoutMs = Math.max(1000, Number(telegramTimeoutMs) || 10000);
+    this.sleep = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   addSseClient(res) {
@@ -241,9 +252,65 @@ export class NotificationDispatcher {
     return { label: recipient.label || '', phone: recipient.phone || '', sent: false, reason: `Unknown mode: ${mode}` };
   }
 
+  async sendTelegramToChat(chatId, text, token, replyMarkup = null) {
+    const url = `https://api.telegram.org/bot${token}/sendMessage`;
+    const payload = { chat_id: chatId, text, disable_web_page_preview: true };
+    if (replyMarkup) payload.reply_markup = replyMarkup;
+    const maxAttempts = this.telegramRetries + 1;
+    let lastReason = 'Telegram request failed';
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.telegramTimeoutMs);
+        let res;
+        try {
+          res = await this.fetchImpl(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        const body = await res.text().catch(() => '');
+        if (res.ok) {
+          return { chatId, sent: true, attempts: attempt, responsePreview: body.slice(0, 120) };
+        }
+        lastReason = `HTTP ${res.status}: ${body.slice(0, 140)}`;
+        const retryable = res.status === 429 || res.status >= 500;
+        if (!retryable || attempt === maxAttempts) {
+          return { chatId, sent: false, reason: lastReason, attempts: attempt };
+        }
+        let delayMs = this.telegramRetryDelayMs * 2 ** (attempt - 1);
+        if (res.status === 429) {
+          try {
+            const parsed = JSON.parse(body);
+            const retryAfter = Number(parsed?.parameters?.retry_after);
+            if (Number.isFinite(retryAfter) && retryAfter > 0) {
+              delayMs = Math.min(retryAfter * 1000, 5000);
+            }
+          } catch {
+            // Keep exponential backoff if the body is not JSON.
+          }
+        }
+        await this.sleep(delayMs);
+      } catch (err) {
+        lastReason = err?.message || String(err);
+        if (attempt === maxAttempts) {
+          return { chatId, sent: false, reason: lastReason, attempts: attempt };
+        }
+        await this.sleep(this.telegramRetryDelayMs * 2 ** (attempt - 1));
+      }
+    }
+    return { chatId, sent: false, reason: lastReason, attempts: maxAttempts };
+  }
+
   /**
    * Send a Telegram message to all configured chat IDs via a private bot.
-   * No linked device and no access to personal chats.
+   * No linked device and no access to personal chats. Transient network errors
+   * and 429/5xx responses are retried so delay/platform updates are not lost.
    */
   async sendTelegram(text, tgConfig = {}, { replyMarkup = null } = {}) {
     const token = String(tgConfig.botToken || '').trim();
@@ -263,23 +330,7 @@ export class NotificationDispatcher {
 
     const results = [];
     for (const chatId of chatIds) {
-      try {
-        const payload = { chat_id: chatId, text, disable_web_page_preview: true };
-        if (replyMarkup) payload.reply_markup = replyMarkup;
-        const res = await this.fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const body = await res.text().catch(() => '');
-        if (!res.ok) {
-          results.push({ chatId, sent: false, reason: `HTTP ${res.status}: ${body.slice(0, 140)}` });
-        } else {
-          results.push({ chatId, sent: true, responsePreview: body.slice(0, 120) });
-        }
-      } catch (err) {
-        results.push({ chatId, sent: false, reason: err.message });
-      }
+      results.push(await this.sendTelegramToChat(chatId, text, token, replyMarkup));
     }
 
     const sentCount = results.filter((r) => r.sent).length;

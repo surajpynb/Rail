@@ -1,5 +1,5 @@
 import { getIstParts, parseTimeToMinutes } from './time.js';
-import { detectScheduleChange, recommendTrain } from './recommender.js';
+import { detectScheduleChange, previousTrainHasDeparted, recommendTrain } from './recommender.js';
 import { resolveEvaluationTime } from './providers.js';
 
 function isWithinWindow(minutesOfDay, startHhmm, endHhmm) {
@@ -168,8 +168,16 @@ export class DailyScheduler {
             triggered.push(entry);
             this.logger.log(`[watcher] immediate change ${alertKey} (${changeAlert.changeType}): ${entry.title}`);
           } else {
-            // Still update snapshot if minor non-alerted detail updated (e.g. first platform report)
-            if (prevSnapshot && !prevSnapshot.platform && recommendation.trackedSnapshot.platform) {
+            if (prevSnapshot && previousTrainHasDeparted(prevSnapshot, recommendation)) {
+              // The train we recommended has left; stop watching quietly for today.
+              this.store.setActiveAlertSnapshot(alertKey, {
+                ...recommendation.trackedSnapshot,
+                recommendedNumber: null,
+                status: 'none',
+                watchDone: true,
+              });
+            } else if (prevSnapshot && !prevSnapshot.platform && recommendation.trackedSnapshot.platform) {
+              // Still update snapshot if minor non-alerted detail updated (e.g. first platform report)
               this.store.setActiveAlertSnapshot(alertKey, recommendation.trackedSnapshot);
             }
           }

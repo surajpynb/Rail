@@ -12,14 +12,14 @@ export const DEMO_SCENARIOS = [
   {
     id: 'morning_minor_delay',
     label: '63541 Delayed +25 min (Still OK)',
-    description: '63541 reaches GMO at 07:35 — still before 08:00 AM.',
+    description: '63541 reaches GMO around 07:15 — still before 08:00 AM.',
     suggestedLeg: 'morning',
     virtualTimes: { morning: '05:05', afternoon: '13:50' },
   },
   {
     id: 'morning_major_delay',
     label: '63541 Delayed +65 min (Switch!)',
-    description: '63541 reaches GMO at 08:15 — switches to 13305.',
+    description: '63541 is 65 min late — switches to earlier 13305.',
     suggestedLeg: 'morning',
     virtualTimes: { morning: '05:05', afternoon: '13:50' },
   },
@@ -40,7 +40,7 @@ export const DEMO_SCENARIOS = [
   {
     id: 'morning_both_disrupted',
     label: 'All Early Trains Cancelled',
-    description: '63541 & 13305 cancelled — warns to board 13553 (late).',
+    description: '63541 & 13305 cancelled — advises road travel instead of after-8 trains.',
     suggestedLeg: 'morning',
     virtualTimes: { morning: '05:05', afternoon: '13:50' },
   },

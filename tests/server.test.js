@@ -96,8 +96,8 @@ test('scheduler sends primary Hindi alert then watches active window for immedia
       trainsByNumber: {
         '63541': {
           trainNumber: '63541',
-          scheduledDeparture: '06:28',
-          estimatedDeparture: '06:28',
+          scheduledDeparture: '06:11',
+          estimatedDeparture: '06:11',
           departureDelayMinutes: 0,
           platform: '5',
           status: 'running',
@@ -179,6 +179,38 @@ test('route-news status, settings, and test alert endpoint work through the serv
     const statusData = await statusRes.json();
     assert.equal(statusData.news.enabled, true);
     assert.equal(statusData.history[0].category, 'route_news');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('watcher stops quietly after recommended train departs instead of sending a road alert', async () => {
+  const srv = await startTempServer();
+  try {
+    const primaryTime = istDateTimeToDate('2026-12-25', '05:05');
+    const firstRun = await srv.scheduler.tick(primaryTime);
+    assert.equal(firstRun.length, 1);
+    assert.match(firstRun[0].body, /धनबाद से 06:11 बजे/);
+
+    srv.boardClient.getBoardForLeg = async () => ({
+      provider: 'railradar',
+      isLive: true,
+      trainsByNumber: {
+        '63541': {
+          trainNumber: '63541',
+          scheduledDeparture: '06:11',
+          estimatedDeparture: '06:11',
+          departureDelayMinutes: 0,
+          platform: '3',
+          status: 'departed',
+          rawStatus: 'DEPARTED',
+          liveType: 'departed',
+        },
+      },
+    });
+    const afterDeparture = await srv.scheduler.tick(istDateTimeToDate('2026-12-25', '06:25'));
+    assert.equal(afterDeparture.length, 0);
+    assert.equal(srv.store.getActiveAlertSnapshot('2026-12-25:morning')?.status, 'none');
   } finally {
     await srv.close();
   }

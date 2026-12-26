@@ -4,8 +4,9 @@ A free, zero-dependency Node.js web app built for daily commuting between **Dhan
 
 ## Key Features
 - **Hindi-only notifications** with Hindi train names and concise messages:
-  - Normal day: `63541 आसनसोल–गोमोह मेमू पकड़ें (PF 3)` · `धनबाद से 06:28 बजे · PF 3 · गोमोह ~07:10 बजे`
-  - Switch needed: `63541 के बजाय 13305 पकड़ें (PF 2)` · `... कारण: 63541 65 मिनट लेट है ...` · `63541 अभी: धनबाद से ~07:33 बजे चलेगी (65 मि. लेट)`
+  - Normal day: `63541 आसनसोल–गोमोह मेमू पकड़ें (PF 3)` · `धनबाद से 06:11 बजे · PF 3 · गोमोह ~06:50 बजे`
+  - Switch needed: `63541 के बजाय 13305 पकड़ें (PF 2)` · `... कारण: 63541 65 मिनट लेट है (अब 07:16 बजे चलेगी)` · `63541 अभी: धनबाद से ~07:16 बजे चलेगी (65 मि. लेट)`
+  - **Morning cutoff rule:** only recommends trains that can reach GMO before the 08:00 shift (07:55 with the 5-minute arrival buffer). After-8 trains like `13553` / `13319` are never recommended; if no train qualifies, the alert clearly advises taking the road instead. Delays are always shown clearly, and transient Telegram delivery failures are retried automatically so delay/platform updates are not silently lost.
   - Telegram marker follows travel direction: `🚆 DHN-GMO` for morning and `🚆 GMO-DHN` for afternoon alerts (bidirectional route-news keeps `🚆 DHN-GMO`).
   - Clean Telegram layout with inline buttons: route-news alerts show **“पूरी खबर पढ़ें”** (source link) and **“ऐप खोलें”**; train alerts show **“ऐप खोलें”**. Long raw URLs are no longer dumped into the message text. The app link uses `PUBLIC_BASE_URL` (or Render's automatic `RENDER_EXTERNAL_URL`).
 - **Single-chat multi-recipient WhatsApp:** all daily alerts and live change updates come from the same sender number, so every message stays in **one continuous WhatsApp chat**. Start with only your number; add your father's number later in **Settings → WhatsApp**.

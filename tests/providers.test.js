@@ -24,8 +24,8 @@ test('normalizeRailCoreBoard parses running, delayed, and cancelled trains', () 
           {
             train_number: '63541',
             train_name: 'Asansol-Gomoh MEMU',
-            scheduled_departure: '2026-12-25T06:28:00+05:30',
-            estimated_departure: '2026-12-25T07:20:00+05:30',
+            scheduled_departure: '2026-12-25T06:11:00+05:30',
+            estimated_departure: '2026-12-25T07:03:00+05:30',
             departure_delay_minutes: 52,
             platform_number: '3',
             platform_basis: 'announced',
@@ -56,7 +56,7 @@ test('normalizeRailCoreBoard parses running, delayed, and cancelled trains', () 
     'DHN'
   );
 
-  assert.equal(board.trainsByNumber['63541'].estimatedDeparture, '07:20');
+  assert.equal(board.trainsByNumber['63541'].estimatedDeparture, '07:03');
   assert.equal(board.trainsByNumber['63541'].departureDelayMinutes, 52);
   assert.equal(board.trainsByNumber['63541'].platform, '3');
   assert.equal(board.trainsByNumber['63541'].status, 'running');
@@ -112,8 +112,8 @@ test('normalizeRailRadarBoard parses documented nested train/stop/live station b
           },
           {
             train: { number: '63541', name: 'Asansol-Gomoh MEMU' },
-            stop: { departure: '06:28', platform: null, isHalt: true },
-            live: { type: 'cancelled', expectedDepartureTime: '2026-12-25T06:28:00+05:30', delayMinutes: 0 },
+            stop: { departure: '06:11', platform: null, isHalt: true },
+            live: { type: 'cancelled', expectedDepartureTime: '2026-12-25T06:11:00+05:30', delayMinutes: 0 },
           },
         ],
       },
@@ -254,7 +254,7 @@ test('NotificationDispatcher attaches Telegram inline buttons to train and route
       provider: 'demo',
       severity: 'ok',
       switchedFromUsual: false,
-      notification: { title: '63541 पकड़ें (PF 3)', body: 'धनबाद से 06:28 बजे · PF 3' },
+      notification: { title: '63541 पकड़ें (PF 3)', body: 'धनबाद से 06:11 बजे · PF 3' },
       signature: 'sig',
       scenarioId: null,
     };
@@ -318,7 +318,7 @@ test('NotificationDispatcher uses direction-aware Telegram markers and keeps rou
       provider: 'demo',
       severity: 'ok',
       switchedFromUsual: false,
-      notification: { title: 'ट्रेन पकड़ें', body: 'धनबाद से 06:28 बजे · PF 3' },
+      notification: { title: 'ट्रेन पकड़ें', body: 'धनबाद से 06:11 बजे · PF 3' },
       signature: 'sig',
       scenarioId: null,
     };
@@ -400,6 +400,56 @@ test('NotificationDispatcher sends WhatsApp only to enabled recipients in single
     assert.equal(r3.sentCount, 1);
     assert.match(seen[3].url, /7105\.api\.greenapi\.com\/waInstance7105123456\/sendMessage\/green-tok/);
     assert.equal(JSON.parse(seen[3].body).chatId, '919999900001@c.us');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('NotificationDispatcher retries transient Telegram failures and does not retry 400s', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rail-tg-retry-'));
+  try {
+    const store = new AppStore(tmpDir);
+    let calls = 0;
+    const flakyFetch = async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('fetch failed');
+      if (calls === 2) return { ok: false, status: 503, async text() { return 'unavailable'; } };
+      return { ok: true, async text() { return '{"ok":true}'; } };
+    };
+    const dispatcher = new NotificationDispatcher({
+      store,
+      fetchImpl: flakyFetch,
+      telegramRetries: 2,
+      telegramRetryDelayMs: 1,
+    });
+    const res = await dispatcher.sendTelegram('63541 अपडेट', {
+      enabled: true,
+      botToken: 'BOT-TOKEN',
+      chatIds: ['111111'],
+    });
+    assert.equal(res.sent, true);
+    assert.equal(res.sentCount, 1);
+    assert.equal(res.results[0].attempts, 3);
+    assert.equal(calls, 3);
+
+    let badCalls = 0;
+    const badFetch = async () => {
+      badCalls += 1;
+      return { ok: false, status: 400, async text() { return '{"ok":false,"description":"Bad Request"}'; } };
+    };
+    const badDispatcher = new NotificationDispatcher({
+      store,
+      fetchImpl: badFetch,
+      telegramRetries: 2,
+      telegramRetryDelayMs: 1,
+    });
+    const bad = await badDispatcher.sendTelegram('test', {
+      enabled: true,
+      botToken: 'BOT-TOKEN',
+      chatIds: ['111111'],
+    });
+    assert.equal(bad.sent, false);
+    assert.equal(badCalls, 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

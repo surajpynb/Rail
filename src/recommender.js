@@ -68,7 +68,8 @@ function buildTrainEvaluation(train, liveEntry, nowMinutes, dayName, legConfig, 
   const hasLive = Boolean(liveEntry);
 
   const status = liveEntry?.status || (runsBySchedule ? 'scheduled' : 'not_running');
-  const delayMin = Number.isFinite(Number(liveEntry?.departureDelayMinutes))
+  const isUsual = train.number === legConfig?.usualTrainNumber;
+  let delayMin = Number.isFinite(Number(liveEntry?.departureDelayMinutes))
     ? Math.round(Number(liveEntry.departureDelayMinutes))
     : 0;
 
@@ -80,9 +81,20 @@ function buildTrainEvaluation(train, liveEntry, nowMinutes, dayName, legConfig, 
     estDepMin = (schedDepMin + delayMin + 1440) % 1440;
   }
 
+  // Never hide lateness just because the provider omitted its delay field:
+  // if estimated departure is later than the timetable, treat that as the delay.
+  if (schedDepMin !== null && estDepMin !== null) {
+    const computedDelay = signedMinuteDiff(estDepMin, schedDepMin);
+    if (computedDelay > 0) delayMin = Math.max(delayMin, computedDelay);
+  }
+  delayMin = Math.max(0, delayMin);
+
   const estArrMin = estDepMin !== null ? (estDepMin + durationMin) % 1440 : null;
   const minsUntilDep = estDepMin !== null ? signedMinuteDiff(estDepMin, nowMinutes) : -999;
-  const walkBuffer = Number(legConfig?.walkBufferMinutes ?? 5);
+  // The usual train gets a 0-minute station buffer so watcher updates keep
+  // showing it while it is standing at / leaving the platform instead of
+  // falsely switching to an after-deadline train.
+  const walkBuffer = isUsual ? 0 : Number(legConfig?.walkBufferMinutes ?? 5);
 
   let eligible = true;
   let skipReason = null;
@@ -119,6 +131,16 @@ function buildTrainEvaluation(train, liveEntry, nowMinutes, dayName, legConfig, 
     lateByMinutes = Math.max(0, rawDiffFromDeadline);
   }
 
+  // Morning rule: never recommend a train that cannot reach GMO by the
+  // configured deadline minus arrival buffer (default 07:55 for an 08:00 shift).
+  if (legId === 'morning' && estArrMin !== null && !arrivesOnTime) {
+    eligible = false;
+    if (!skipReason) {
+      const deadlineLabel = legConfig?.deadlineTime || '08:00';
+      skipReason = `Reaches GMO ~${formatMinutes(estArrMin)} (after ${deadlineLabel} deadline)`;
+    }
+  }
+
   if (eligible && legId === 'afternoon' && estDepMin !== null) {
     const earliestMin = parseTimeToMinutes(legConfig?.earliestDepartureTime || '14:00') ?? 840;
     if (signedMinuteDiff(estDepMin, earliestMin) < 0) {
@@ -129,7 +151,6 @@ function buildTrainEvaluation(train, liveEntry, nowMinutes, dayName, legConfig, 
 
   if (eligible && legId === 'morning' && estDepMin !== null) {
     const earliestUseful = parseTimeToMinutes(legConfig?.earliestUsefulDeparture || '03:00') ?? 180;
-    const isUsual = train.number === legConfig?.usualTrainNumber;
     if (!isUsual && signedMinuteDiff(estDepMin, earliestUseful) < 0) {
       eligible = false;
       skipReason = `Departs earlier than ${legConfig?.earliestUsefulDeparture || '03:00'} preference`;
@@ -186,13 +207,17 @@ function buildUsualProblemReasonHindi(usualEval, legId, legConfig) {
   if (usualEval.status === 'departed' || usualEval.minutesUntilDeparture < 0) {
     return `${num} पहले ही छूट चुकी है`;
   }
-  const walkBuffer = Number(legConfig?.walkBufferMinutes ?? 5);
-  if (usualEval.minutesUntilDeparture < walkBuffer) {
-    return `${num} ${usualEval.minutesUntilDeparture} मिनट में छूट रही है, पकड़ना मुश्किल है`;
-  }
   if (legId === 'morning' && !usualEval.arrivesOnTime) {
     const targetLabel = legConfig.deadlineTime || '08:00';
-    return `${num} ${usualEval.delayMinutes} मिनट लेट है (गोमोह ~${usualEval.estimatedArrival} बजे पहुँचेगी, ${targetLabel} के बाद)`;
+    const delayPart =
+      usualEval.delayMinutes > 0 ? `${usualEval.delayMinutes} मिनट लेट है, ` : '';
+    return `${num} ${delayPart}गोमोह ~${usualEval.estimatedArrival} बजे पहुँचेगी (${targetLabel} से पहले नहीं)`;
+  }
+  // The usual train has a 0-minute station buffer in the morning evaluator, so
+  // only apply the walking buffer here for the afternoon return leg.
+  const walkBuffer = legId === 'morning' ? 0 : Number(legConfig?.walkBufferMinutes ?? 5);
+  if (usualEval.minutesUntilDeparture < walkBuffer) {
+    return `${num} ${usualEval.minutesUntilDeparture} मिनट में छूट रही है, पकड़ना मुश्किल है`;
   }
   const maxDelay = Number(legConfig?.maxUsualDelayMinutes ?? 45);
   if (usualEval.delayMinutes > maxDelay) {
@@ -269,6 +294,8 @@ function formatUsualLocationHindi(usualEval, meta) {
 
 function formatHindiNotification({
   meta,
+  legId,
+  deadlineTime,
   chosen,
   usualNumber,
   usualLocationHindi,
@@ -276,15 +303,6 @@ function formatHindiNotification({
   severity,
   reason,
 }) {
-  if (!chosen) {
-    return {
-      title: `कोई ट्रेन उपलब्ध नहीं (${meta.fromHindi} → ${meta.toHindi})`,
-      body: reason || `${meta.fromHindi} → ${meta.toHindi} के लिए लाइव स्थिति देखें।`,
-    };
-  }
-
-  const timing = formatHindiTiming(meta, chosen);
-  const pfSuffix = platformTitleSuffix(chosen);
   const usualLine =
     switchedFromUsual &&
     usualNumber &&
@@ -293,10 +311,30 @@ function formatHindiNotification({
       ? `\n${usualNumber} अभी: ${usualLocationHindi}।`
       : '';
 
-  if (!switchedFromUsual && severity === 'ok') {
-    // Normal day: only which train, from which platform, and when.
+  if (!chosen) {
+    const deadlineLabel = deadlineTime || '08:00';
     return {
-      title: `${chosen.number} ${chosen.hindiName} पकड़ें${pfSuffix}`,
+      title:
+        legId === 'morning'
+          ? `${deadlineLabel} बजे से पहले कोई ट्रेन नहीं — सड़क से जाएँ`
+          : `कोई ट्रेन उपलब्ध नहीं (${meta.fromHindi} → ${meta.toHindi})`,
+      body: `${reason || `${meta.fromHindi} → ${meta.toHindi} के लिए लाइव स्थिति देखें।`}${usualLine}`,
+    };
+  }
+
+  const timing = formatHindiTiming(meta, chosen);
+  const pfSuffix = platformTitleSuffix(chosen);
+
+  if (!switchedFromUsual && severity === 'ok') {
+    // Normal day: which train, platform, and when. Keep delays obvious in the title too.
+    const lateTag = chosen.delayMinutes > 0 ? 'लेट, ' : '';
+    const titleSuffix = chosen.platform
+      ? ` (${lateTag}PF ${chosen.platform})`
+      : chosen.delayMinutes > 0
+        ? ' (लेट)'
+        : '';
+    return {
+      title: `${chosen.number} ${chosen.hindiName} पकड़ें${titleSuffix}`,
       body: timing,
     };
   }
@@ -353,6 +391,7 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
   const eligible = evaluations.filter((e) => e.eligible);
 
   if (legId === 'morning') {
+    const deadlineLabel = legConfig.deadlineTime || '08:00';
     const usualIsGood =
       Boolean(usualEval?.eligible) &&
       usualEval.arrivesOnTime &&
@@ -363,6 +402,7 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
       severity = 'ok';
     } else {
       const onTimeAlts = eligible.filter((e) => e.number !== usualNumber && e.arrivesOnTime);
+      const usualProblem = buildUsualProblemReasonHindi(usualEval, legId, legConfig);
       if (onTimeAlts.length > 0) {
         onTimeAlts.sort((a, b) => {
           const depDiff = signedMinuteDiff(b.estDepMin, a.estDepMin);
@@ -372,35 +412,22 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
         chosen = onTimeAlts[0];
         switchedFromUsual = true;
         severity = 'switch';
-        reason = buildUsualProblemReasonHindi(usualEval, legId, legConfig);
+        reason = usualProblem;
       } else if (usualEval?.eligible) {
-        const allSortable = [...eligible].sort((a, b) =>
-          signedMinuteDiff(a.estArrMin, b.estArrMin)
-        );
-        chosen = allSortable[0];
-        if (chosen.number !== usualNumber) {
-          switchedFromUsual = true;
-          severity = 'warning';
-          reason = `${buildUsualProblemReasonHindi(usualEval, legId, legConfig)} — ${chosen.number} पहले (~${chosen.estimatedArrival} बजे) पहुँचेगी`;
-        } else {
-          severity = 'warning';
-          reason = `कोई जल्दी ट्रेन उपलब्ध नहीं; ${chosen.number} गोमोह ~${chosen.estimatedArrival} बजे पहुँचेगी (${chosen.lateByMinutes} मिनट लेट)`;
-        }
-      } else if (eligible.length > 0) {
-        const lateAlts = [...eligible].sort((a, b) =>
-          signedMinuteDiff(a.estArrMin, b.estArrMin)
-        );
-        chosen = lateAlts[0];
-        switchedFromUsual = true;
+        // Still reaches GMO before the cutoff; only the delay alert threshold
+        // was crossed. Keep recommending it and show the delay clearly.
+        chosen = usualEval;
         severity = 'warning';
-        const baseProblem = buildUsualProblemReasonHindi(usualEval, legId, legConfig);
-        reason = chosen.arrivesOnTime
-          ? baseProblem
-          : `${baseProblem} और कोई पहले की ट्रेन बाकी नहीं है (गोमोह ~${chosen.estimatedArrival} बजे, ${chosen.lateByMinutes} मिनट लेट)`;
+        reason =
+          chosen.delayMinutes > 0
+            ? `${chosen.number} ${chosen.delayMinutes} मिनट लेट है, फिर भी गोमोह ~${chosen.estimatedArrival} बजे (${deadlineLabel} से पहले) पहुँच जाएगी`
+            : `${usualProblem} — ${chosen.number} गोमोह ~${chosen.estimatedArrival} बजे पहुँचेगी`;
       } else {
+        // No train can reach GMO before the deadline. Never fall back to a
+        // post-deadline train; clearly advise road travel instead.
         severity = 'warning';
         switchedFromUsual = true;
-        reason = `${buildUsualProblemReasonHindi(usualEval, legId, legConfig)} और आज कोई अन्य ट्रेन उपलब्ध नहीं है`;
+        reason = `${usualProblem}। ${deadlineLabel} बजे से पहले गोमोह पहुँचने वाली कोई ट्रेन नहीं है — सड़क से जाएँ।`;
       }
     }
   } else {
@@ -446,6 +473,8 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
   const usualLocationHindi = usualEval ? formatUsualLocationHindi(usualEval, meta) : null;
   const notification = formatHindiNotification({
     meta,
+    legId,
+    deadlineTime: legConfig.deadlineTime,
     chosen,
     usualNumber,
     usualLocationHindi,
@@ -507,6 +536,26 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
 }
 
 /**
+ * True when the train we previously told the user to board has already left
+ * (either reported departed by the provider or past its expected departure).
+ * In that case the user has boarded and the watcher should stop quietly
+ * instead of pushing a misleading "no train / switch" alert after departure.
+ */
+export function previousTrainHasDeparted(previousSnapshot, recommendation) {
+  const prevNum = previousSnapshot?.recommendedNumber;
+  if (!prevNum || !recommendation) return false;
+  const prev = (recommendation.candidates || []).find((c) => c.number === prevNum);
+  if (!prev) return false;
+  if (prev.status === 'departed') return true;
+  if (prev.skipReason !== 'Already departed') return false;
+
+  const prevEst = parseTimeToMinutes(previousSnapshot.estimatedDeparture);
+  const now = recommendation.evalTime?.minutesOfDay;
+  if (prevEst === null || !Number.isFinite(now)) return true;
+  return signedMinuteDiff(now, prevEst) >= 0;
+}
+
+/**
  * Compare a previously sent snapshot against the latest live evaluation and
  * return a crisp Hindi immediate-change alert if anything meaningful changed:
  * - Recommended train switched (e.g. cancellation, major delay, faster train)
@@ -516,6 +565,7 @@ export function recommendTrain({ legId, trains, board, settings, evalTime }) {
  */
 export function detectScheduleChange(previousSnapshot, recommendation, { delayThresholdMinutes = 10 } = {}) {
   if (!previousSnapshot) return null;
+  if (previousTrainHasDeparted(previousSnapshot, recommendation)) return null;
 
   const curr = recommendation.trackedSnapshot;
   const meta = recommendation.meta;
@@ -525,11 +575,18 @@ export function detectScheduleChange(previousSnapshot, recommendation, { delayTh
   if (previousSnapshot.recommendedNumber !== curr.recommendedNumber) {
     const prevNum = previousSnapshot.recommendedNumber || recommendation.usualTrainNumber;
     if (!chosen) {
+      const usualLine =
+        recommendation.switchedFromUsual &&
+        recommendation.usualTrainNumber &&
+        recommendation.usualLocationHindi &&
+        !String(recommendation.reason || '').includes(recommendation.usualLocationHindi)
+          ? `\n${recommendation.usualTrainNumber} अभी: ${recommendation.usualLocationHindi}।`
+          : '';
       return {
         changeType: 'no_train',
         severity: 'warning',
         title: `तुरंत अपडेट: ${prevNum} अब उपलब्ध नहीं`,
-        body: `${recommendation.reason || `${meta.fromHindi} → ${meta.toHindi} के लिए लाइव स्थिति देखें।`}`,
+        body: `${recommendation.reason || `${meta.fromHindi} → ${meta.toHindi} के लिए लाइव स्थिति देखें।`}${usualLine}`,
       };
     }
     const timing = formatHindiTiming(meta, chosen);
